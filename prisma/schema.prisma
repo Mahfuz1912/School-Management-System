@@ -1,0 +1,405 @@
+// ──────────────────────────────────────────────────────────────
+// Prisma Schema — SUPA School Management System V1
+// Provider: PostgreSQL (Supabase)
+// ──────────────────────────────────────────────────────────────
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+// ──────────────────────────────────────────────────────────────
+// Enums
+// ──────────────────────────────────────────────────────────────
+
+enum UserRole {
+  ADMIN
+  HEADTEACHER
+  TEACHER
+}
+
+enum AttendanceStatus {
+  PRESENT
+  ABSENT
+  LATE
+}
+
+enum TeacherAttendanceStatus {
+  PRESENT
+  ABSENT
+  LATE
+}
+
+enum LeaveStatus {
+  PENDING
+  APPROVED
+  REJECTED
+}
+
+// ──────────────────────────────────────────────────────────────
+// Models
+// ──────────────────────────────────────────────────────────────
+
+/// Singleton table — only ever one row.
+model School {
+  id            String   @id @default(cuid())
+  name          String
+  eiin          String   @unique
+  address       String
+  logoUrl       String?
+  phone         String?
+  email         String?
+  website       String?
+  principalName String?
+  motto         String?
+  establishedYear Int?
+  createdAt     DateTime @default(now())
+  updatedAt     DateTime @updatedAt
+}
+
+model StudyYear {
+  id        String    @id @default(cuid())
+  name      String    @unique
+  startDate DateTime
+  endDate   DateTime
+  isCurrent Boolean   @default(false)
+  createdAt DateTime  @default(now())
+  students  Student[]
+}
+
+model User {
+  id              String         @id @default(cuid())
+  role            UserRole
+  googleEmail     String?        @unique
+  supabaseAuthId  String?        @unique
+  passwordHash    String?
+  mustChangePassword Boolean    @default(false)
+  fullName        String?
+  phone           String?
+  photoUrl        String?
+  dateOfBirth     DateTime?
+  address         String?
+  deletedAt       DateTime?
+  createdAt       DateTime       @default(now())
+
+  // Relations
+  classesTaught   TeacherSubjectClass[]
+  noticesPosted   Notice[]
+  attendanceMarked Attendance[]
+  teacherAttendance TeacherAttendance[]
+  leaveApplications LeaveApplication[] @relation("LeaveApplicant")
+  leaveReviews    LeaveApplication[]  @relation("LeaveReviewer")
+  classRoutines   ClassRoutine[]
+  attendanceEdits AttendanceLog[]
+  examMarkEdits   ExamMarkLog[]
+
+  @@index([role])
+}
+
+model Student {
+  id                 String    @id @default(cuid())
+  studentIdNumber    String    @unique
+  fullName           String
+  classId            String
+  sectionId          String
+  guardianPhoneNumber String
+  passwordHash       String
+  mustChangePassword Boolean   @default(true)
+  failedLoginAttempts Int      @default(0)
+  lockedUntil         DateTime?
+  admissionYear      Int
+  classRoll           Int?
+  renewed            Boolean   @default(true)
+  yearId             String?
+  // Personal details
+  fatherName         String?
+  motherName         String?
+  dateOfBirth        DateTime?
+  bloodGroup         String?
+  gender             String?
+  phone              String?
+  address            String?
+  photoUrl           String?
+  deletedAt          DateTime?
+  createdAt          DateTime  @default(now())
+
+  // Relations
+  class              Class               @relation(fields: [classId], references: [id])
+  section            Section             @relation(fields: [sectionId], references: [id])
+  studyYear          StudyYear?          @relation(fields: [yearId], references: [id])
+  attendances        Attendance[]
+  examMarks          ExamMark[]
+
+  @@index([guardianPhoneNumber])
+  @@index([classId, sectionId])
+  @@index([fullName])
+  @@index([yearId])
+}
+
+model Class {
+  id        String   @id @default(cuid())
+  name      String
+  deletedAt DateTime?
+  createdAt DateTime @default(now())
+
+  // Relations
+  students         Student[]
+  sections         Section[]
+  subjects         Subject[]
+  teacherAssignments TeacherSubjectClass[]
+  exams            Exam[]
+  classRoutines    ClassRoutine[]
+
+  @@unique([name])
+}
+
+model Section {
+  id        String   @id @default(cuid())
+  name      String
+  classId   String
+  deletedAt DateTime?
+  createdAt DateTime @default(now())
+
+  // Relations
+  class              Class               @relation(fields: [classId], references: [id])
+  students           Student[]
+  teacherAssignments TeacherSubjectClass[]
+  classRoutines      ClassRoutine[]
+
+  @@unique([classId, name])
+}
+
+model Subject {
+  id        String   @id @default(cuid())
+  name      String
+  classId   String
+  createdAt DateTime @default(now())
+
+  // Relations
+  class              Class               @relation(fields: [classId], references: [id])
+  teacherAssignments TeacherSubjectClass[]
+  examMarks          ExamMark[]
+  classRoutines      ClassRoutine[]
+
+  @@unique([name, classId])
+}
+
+/// Join table: which teacher teaches which subject in which class/section.
+model TeacherSubjectClass {
+  id        String  @id @default(cuid())
+  teacherId String
+  subjectId String
+  classId   String
+  sectionId String
+
+  // Relations
+  teacher  User    @relation(fields: [teacherId], references: [id])
+  subject  Subject @relation(fields: [subjectId], references: [id])
+  class    Class   @relation(fields: [classId], references: [id])
+  section  Section @relation(fields: [sectionId], references: [id])
+
+  @@unique([teacherId, subjectId, classId, sectionId])
+  @@index([classId, sectionId])
+}
+
+model Attendance {
+  id               String           @id @default(cuid())
+  studentId        String
+  date             DateTime         @db.Date
+  status           AttendanceStatus
+  markedByTeacherId String
+
+  // Relations
+  student          Student @relation(fields: [studentId], references: [id])
+  markedByTeacher  User    @relation(fields: [markedByTeacherId], references: [id])
+  editLogs         AttendanceLog[]
+
+  @@unique([studentId, date])
+  @@index([date])
+  @@index([markedByTeacherId])
+}
+
+model TeacherAttendance {
+  id        String                 @id @default(cuid())
+  teacherId String
+  date      DateTime               @db.Date
+  status    TeacherAttendanceStatus
+
+  // Relations
+  teacher   User   @relation(fields: [teacherId], references: [id])
+
+  @@unique([teacherId, date])
+  @@index([date])
+}
+
+model Exam {
+  id         String    @id @default(cuid())
+  name       String
+  date       DateTime  @db.Date
+  classId    String
+  examTypeId String?
+  createdAt  DateTime  @default(now())
+
+  // Relations
+  class     Class      @relation(fields: [classId], references: [id])
+  examType  ExamType?  @relation(fields: [examTypeId], references: [id])
+  examMarks ExamMark[]
+
+  @@index([classId])
+  @@index([examTypeId])
+}
+
+model ExamType {
+  id        String   @id @default(cuid())
+  name      String   @unique
+  createdAt DateTime @default(now())
+
+  // Relations
+  exams Exam[]
+}
+
+model GradeSystem {
+  id        String   @id @default(cuid())
+  type      String   // CGPA | GPA | TOTAL_MARK
+  createdAt DateTime @default(now())
+
+  // Relations
+  rules GradeRule[]
+
+  @@unique([type])
+}
+
+model GradeRule {
+  id           String  @id @default(cuid())
+  gradeSystemId String
+  letter       String  // A+, A, A-, B+, B, B-, C, D, F
+  minMarks     Float
+  maxMarks     Float
+  gpaPoints    Float?  // for CGPA (0-4.0) or GPA (0-5.0)
+  createdAt    DateTime @default(now())
+
+  // Relations
+  gradeSystem GradeSystem @relation(fields: [gradeSystemId], references: [id], onDelete: Cascade)
+
+  @@unique([gradeSystemId, letter])
+  @@index([gradeSystemId])
+}
+
+model ExamMark {
+  id           String @id @default(cuid())
+  examId       String
+  studentId    String
+  subjectId    String
+  marksObtained Float
+  totalMarks   Float
+
+  // Relations
+  exam     Exam    @relation(fields: [examId], references: [id])
+  student  Student @relation(fields: [studentId], references: [id])
+  subject  Subject @relation(fields: [subjectId], references: [id])
+  editLogs ExamMarkLog[]
+
+  @@unique([examId, studentId, subjectId])
+  @@index([studentId])
+}
+
+model ClassRoutine {
+  id        String   @id @default(cuid())
+  classId   String
+  sectionId String
+  dayOfWeek Int      // 0=Sunday .. 6=Saturday
+  startTime DateTime @db.Time
+  endTime   DateTime @db.Time
+  subjectId String
+  teacherId String
+
+  // Relations
+  class    Class   @relation(fields: [classId], references: [id])
+  section  Section @relation(fields: [sectionId], references: [id])
+  subject  Subject @relation(fields: [subjectId], references: [id])
+  teacher  User    @relation(fields: [teacherId], references: [id])
+
+  @@unique([classId, sectionId, dayOfWeek, startTime])
+  @@index([dayOfWeek])
+}
+
+model Notice {
+  id            String   @id @default(cuid())
+  title         String
+  body          String
+  postedByUserId String
+  createdAt     DateTime @default(now())
+
+  // Relations
+  postedByUser  User @relation(fields: [postedByUserId], references: [id])
+
+  @@index([createdAt])
+}
+
+model LeaveApplication {
+  id              String     @id @default(cuid())
+  teacherId       String
+  startDate       DateTime   @db.Date
+  endDate         DateTime   @db.Date
+  reason          String
+  status          LeaveStatus @default(PENDING)
+  reviewedByUserId String?
+  createdAt       DateTime   @default(now())
+
+  // Relations
+  teacher        User  @relation("LeaveApplicant", fields: [teacherId], references: [id])
+  reviewedByUser User? @relation("LeaveReviewer", fields: [reviewedByUserId], references: [id])
+
+  @@index([teacherId])
+  @@index([status])
+}
+
+
+/// Audit log for student attendance edits.
+model AttendanceLog {
+  id                String           @id @default(cuid())
+  attendanceId      String
+  previousStatus    AttendanceStatus
+  newStatus         AttendanceStatus
+  changedByTeacherId String
+  createdAt         DateTime         @default(now())
+
+  attendance        Attendance       @relation(fields: [attendanceId], references: [id])
+  changedByTeacher  User             @relation(fields: [changedByTeacherId], references: [id])
+
+  @@index([attendanceId])
+  @@index([changedByTeacherId])
+}
+
+/// Audit log for exam mark edits.
+model ExamMarkLog {
+  id                      String  @id @default(cuid())
+  examMarkId              String
+  previousMarksObtained   Float
+  previousTotalMarks      Float
+  newMarksObtained        Float
+  newTotalMarks           Float
+  changedByTeacherId      String
+  createdAt               DateTime @default(now())
+
+  examMark                ExamMark @relation(fields: [examMarkId], references: [id])
+  changedByTeacher        User     @relation(fields: [changedByTeacherId], references: [id])
+
+  @@index([examMarkId])
+  @@index([changedByTeacherId])
+}
+
+model CarouselSlide {
+  id        String   @id @default(cuid())
+  imageUrl  String
+  title     String
+  paragraph String
+  order     Int      @default(0)
+  createdAt DateTime @default(now())
+
+  @@index([order])
+}
