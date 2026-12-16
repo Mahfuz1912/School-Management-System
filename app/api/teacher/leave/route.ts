@@ -1,16 +1,22 @@
 import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/db";
 import { getSession } from "@/lib/auth";
+import { requireActiveStaffSession } from "@/lib/tenant";
+import { z } from "zod";
+
+const leaveSchema = z.object({
+  startDate: z.string().min(1, "Start date is required"),
+  endDate: z.string().min(1, "End date is required"),
+  reason: z.string().trim().min(3, "Reason must be at least 3 characters"),
+});
 
 export async function GET() {
-  const session = await getSession();
-  if (session?.role !== "TEACHER") {
-    return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
-  }
+  const auth = await requireActiveStaffSession(await getSession(), ["TEACHER"]);
+  if (!auth.ok) return auth.response;
 
   try {
     const applications = await prisma.leaveApplication.findMany({
-      where: { teacherId: session.userId },
+      where: { teacherId: auth.session.userId, schoolId: auth.schoolId },
       orderBy: { createdAt: "desc" },
     });
 
@@ -25,25 +31,20 @@ export async function GET() {
 }
 
 export async function POST(request: NextRequest) {
-  const session = await getSession();
-  if (session?.role !== "TEACHER") {
-    return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
-  }
+  const auth = await requireActiveStaffSession(await getSession(), ["TEACHER"]);
+  if (!auth.ok) return auth.response;
+  const schoolId = auth.schoolId;
 
   try {
-    const body = await request.json();
-    const { startDate, endDate, reason } = body as {
-      startDate: string;
-      endDate: string;
-      reason: string;
-    };
-
-    if (!startDate || !endDate || !reason) {
+    const parsed = leaveSchema.safeParse(await request.json());
+    if (!parsed.success) {
       return NextResponse.json(
-        { error: "startDate, endDate, and reason are required" },
+        { error: parsed.error.issues[0]?.message ?? "Invalid request" },
         { status: 400 },
       );
     }
+
+    const { startDate, endDate, reason } = parsed.data;
 
     if (new Date(endDate) < new Date(startDate)) {
       return NextResponse.json(
@@ -54,7 +55,8 @@ export async function POST(request: NextRequest) {
 
     const application = await prisma.leaveApplication.create({
       data: {
-        teacherId: session.userId,
+        schoolId,
+        teacherId: auth.session.userId,
         startDate: new Date(startDate),
         endDate: new Date(endDate),
         reason: reason.trim(),
@@ -66,6 +68,47 @@ export async function POST(request: NextRequest) {
     console.error("POST /api/teacher/leave:", error);
     return NextResponse.json(
       { error: "Failed to submit leave application" },
+      { status: 500 },
+    );
+  }
+}
+
+export async function DELETE(request: NextRequest) {
+  const auth = await requireActiveStaffSession(await getSession(), ["TEACHER"]);
+  if (!auth.ok) return auth.response;
+
+  try {
+    const { searchParams } = new URL(request.url);
+    const id = searchParams.get("id");
+    if (!id) {
+      return NextResponse.json(
+        { error: "Application ID is required" },
+        { status: 400 },
+      );
+    }
+
+    const existing = await prisma.leaveApplication.findFirst({
+      where: { id, teacherId: auth.session.userId, schoolId: auth.schoolId },
+    });
+    if (!existing) {
+      return NextResponse.json(
+        { error: "Leave application not found" },
+        { status: 404 },
+      );
+    }
+    if (existing.status !== "PENDING") {
+      return NextResponse.json(
+        { error: "Only pending applications can be cancelled" },
+        { status: 400 },
+      );
+    }
+
+    await prisma.leaveApplication.delete({ where: { id } });
+    return NextResponse.json({ success: true });
+  } catch (error) {
+    console.error("DELETE /api/teacher/leave:", error);
+    return NextResponse.json(
+      { error: "Failed to cancel leave application" },
       { status: 500 },
     );
   }

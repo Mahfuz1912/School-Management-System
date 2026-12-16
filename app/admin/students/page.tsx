@@ -2,7 +2,7 @@
 
 import { useState, useEffect, useCallback } from "react";
 import { toast } from "sonner";
-import { Plus, Trash2, Pencil } from "lucide-react";
+import { Plus, Trash2, Pencil, Upload, Download } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
@@ -108,6 +108,35 @@ export default function StudentsPage() {
   const [editGender, setEditGender] = useState("");
   const [editAddress, setEditAddress] = useState("");
   const [editClassRoll, setEditClassRoll] = useState("");
+
+  // CSV Import state
+  const [importDialogOpen, setImportDialogOpen] = useState(false);
+  const [importing, setImporting] = useState(false);
+  const [importRows, setImportRows] = useState<
+    {
+      fullName: string;
+      className: string;
+      sectionName: string;
+      guardianPhoneNumber: string;
+      admissionYear?: number;
+      classRoll?: number;
+      fatherName?: string;
+      motherName?: string;
+      gender?: string;
+      address?: string;
+    }[]
+  >([]);
+  const [importResult, setImportResult] = useState<{
+    createdCount: number;
+    created: {
+      studentIdNumber: string;
+      fullName: string;
+      className: string;
+      sectionName: string;
+      initialPassword: string;
+    }[];
+    errors: { row: number; fullName: string; error: string }[];
+  } | null>(null);
 
   const fetchStudents = useCallback(async () => {
     try {
@@ -317,6 +346,166 @@ export default function StudentsPage() {
     }
   };
 
+  const handleExportCsv = () => {
+    if (students.length === 0) {
+      toast.error("No students to export");
+      return;
+    }
+    const headers = [
+      "Student ID",
+      "Full Name",
+      "Class",
+      "Section",
+      "Roll",
+      "Guardian Phone",
+      "Admission Year",
+      "Father Name",
+      "Mother Name",
+      "Gender",
+      "Address",
+    ];
+    const escapeCell = (v: string | number | null | undefined) =>
+      `"${String(v ?? "").replace(/"/g, '""')}"`;
+    const rows = students.map((s) =>
+      [
+        s.studentIdNumber,
+        s.fullName,
+        s.class.name,
+        s.section.name,
+        s.classRoll ?? "",
+        s.guardianPhoneNumber,
+        s.admissionYear,
+        s.fatherName ?? "",
+        s.motherName ?? "",
+        s.gender ?? "",
+        s.address ?? "",
+      ]
+        .map(escapeCell)
+        .join(","),
+    );
+    const csv = [headers.join(","), ...rows].join("\n");
+    const blob = new Blob([csv], { type: "text/csv;charset=utf-8;" });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = "students.csv";
+    a.click();
+    URL.revokeObjectURL(url);
+  };
+
+  const handleDownloadSampleCsv = () => {
+    const sample = [
+      "fullName,className,sectionName,guardianPhoneNumber,admissionYear,classRoll,fatherName,motherName,gender,address",
+      "Rahim Uddin,Class 6,Section A,01711223344,2026,1,Karim Uddin,Salma Begum,Male,Dhaka",
+    ].join("\n");
+    const blob = new Blob([sample], { type: "text/csv;charset=utf-8;" });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = "students-import-template.csv";
+    a.click();
+    URL.revokeObjectURL(url);
+  };
+
+  const parseCsvFile = async (file: File) => {
+    const text = await file.text();
+    const lines = text
+      .split(/\r?\n/)
+      .map((l) => l.trim())
+      .filter(Boolean);
+    if (lines.length < 2) {
+      toast.error("CSV must contain a header row and at least one student row");
+      return;
+    }
+
+    const splitCsvLine = (line: string) => {
+      const cells: string[] = [];
+      let current = "";
+      let inQuotes = false;
+      for (let i = 0; i < line.length; i++) {
+        const ch = line[i];
+        if (ch === '"') {
+          if (inQuotes && line[i + 1] === '"') {
+            current += '"';
+            i++;
+          } else {
+            inQuotes = !inQuotes;
+          }
+        } else if (ch === "," && !inQuotes) {
+          cells.push(current.trim());
+          current = "";
+        } else {
+          current += ch;
+        }
+      }
+      cells.push(current.trim());
+      return cells;
+    };
+
+    const headers = splitCsvLine(lines[0]).map((h) => h.toLowerCase());
+    const idx = (name: string) => headers.indexOf(name.toLowerCase());
+
+    const parsed = lines.slice(1).map((line) => {
+      const c = splitCsvLine(line);
+      const yearRaw = idx("admissionYear") >= 0 ? c[idx("admissionYear")] : "";
+      const rollRaw = idx("classRoll") >= 0 ? c[idx("classRoll")] : "";
+      return {
+        fullName: c[idx("fullName")] ?? "",
+        className: c[idx("className")] ?? "",
+        sectionName: c[idx("sectionName")] ?? "",
+        guardianPhoneNumber: c[idx("guardianPhoneNumber")] ?? "",
+        admissionYear: yearRaw ? parseInt(yearRaw, 10) : undefined,
+        classRoll: rollRaw ? parseInt(rollRaw, 10) : undefined,
+        fatherName: idx("fatherName") >= 0 ? c[idx("fatherName")] : undefined,
+        motherName: idx("motherName") >= 0 ? c[idx("motherName")] : undefined,
+        gender: idx("gender") >= 0 ? c[idx("gender")] : undefined,
+        address: idx("address") >= 0 ? c[idx("address")] : undefined,
+      };
+    });
+
+    setImportRows(parsed);
+    setImportResult(null);
+  };
+
+  const handleBulkImport = async () => {
+    if (importRows.length === 0) return;
+    setImporting(true);
+    try {
+      const res = await fetch("/api/admin/students/import", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ rows: importRows }),
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || "Import failed");
+      setImportResult(data);
+      toast.success(`Imported ${data.createdCount} student(s)`);
+      fetchStudents();
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "Failed to import");
+    } finally {
+      setImporting(false);
+    }
+  };
+
+  const downloadImportCredentials = () => {
+    if (!importResult?.created.length) return;
+    const csv = [
+      "Student ID,Full Name,Class,Section,Initial Password",
+      ...importResult.created.map(
+        (s) =>
+          `${s.studentIdNumber},"${s.fullName.replace(/"/g, '""')}",${s.className},${s.sectionName},${s.initialPassword}`,
+      ),
+    ].join("\n");
+    const blob = new Blob([csv], { type: "text/csv;charset=utf-8;" });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = "imported-student-credentials.csv";
+    a.click();
+    URL.revokeObjectURL(url);
+  };
+
   if (loading) {
     return (
       <div className="flex items-center justify-center py-20">
@@ -359,11 +548,28 @@ export default function StudentsPage() {
       </div>
 
       <Card>
-        <CardHeader className="flex flex-row items-center justify-between">
+        <CardHeader className="flex flex-wrap items-center justify-between gap-2">
           <CardTitle>Enrolled Students</CardTitle>
-          <Button
-            size="sm"
-            onClick={() => {
+          <div className="flex flex-wrap gap-2">
+            <Button variant="outline" size="sm" onClick={handleExportCsv}>
+              <Download className="mr-1 size-4" />
+              Export CSV
+            </Button>
+            <Button
+              variant="outline"
+              size="sm"
+              onClick={() => {
+                setImportRows([]);
+                setImportResult(null);
+                setImportDialogOpen(true);
+              }}
+            >
+              <Upload className="mr-1 size-4" />
+              Import CSV
+            </Button>
+            <Button
+              size="sm"
+              onClick={() => {
               setEnrollFullName("");
               setEnrollClassId("");
               setEnrollSectionId("");
@@ -383,6 +589,7 @@ export default function StudentsPage() {
             <Plus className="mr-1 size-4" />
             Enroll Student
           </Button>
+          </div>
         </CardHeader>
         <CardContent>
           <Table>
@@ -801,6 +1008,87 @@ export default function StudentsPage() {
             <Button onClick={handleEdit} disabled={saving}>
               {saving ? "Saving..." : "Save Changes"}
             </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
+      {/* Bulk CSV Import Dialog */}
+      <Dialog open={importDialogOpen} onOpenChange={setImportDialogOpen}>
+        <DialogContent className="max-w-lg">
+          <DialogHeader>
+            <DialogTitle>Bulk Import Students (CSV)</DialogTitle>
+          </DialogHeader>
+          <div className="space-y-4">
+            <div className="flex items-center justify-between rounded-md border p-3 text-xs">
+              <span className="text-muted-foreground">
+                Required columns: fullName, className, sectionName,
+                guardianPhoneNumber
+              </span>
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                onClick={handleDownloadSampleCsv}
+              >
+                Template
+              </Button>
+            </div>
+            <Input
+              type="file"
+              accept=".csv,text/csv"
+              onChange={(e) => {
+                const file = e.target.files?.[0];
+                if (file) void parseCsvFile(file);
+              }}
+            />
+            {importRows.length > 0 && !importResult && (
+              <p className="text-sm font-medium">
+                Ready to import {importRows.length} student row(s).
+              </p>
+            )}
+            {importResult && (
+              <div className="space-y-2 rounded-md border p-3 text-sm">
+                <p className="font-medium text-emerald-600">
+                  Created {importResult.createdCount} student(s).
+                </p>
+                {importResult.created.length > 0 && (
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    onClick={downloadImportCredentials}
+                  >
+                    <Download className="mr-1 size-3.5" />
+                    Download Student IDs &amp; Passwords
+                  </Button>
+                )}
+                {importResult.errors.length > 0 && (
+                  <div className="max-h-32 overflow-y-auto text-xs text-red-600">
+                    {importResult.errors.map((err) => (
+                      <p key={err.row}>
+                        Row {err.row} ({err.fullName}): {err.error}
+                      </p>
+                    ))}
+                  </div>
+                )}
+              </div>
+            )}
+          </div>
+          <DialogFooter>
+            <Button
+              variant="outline"
+              onClick={() => setImportDialogOpen(false)}
+            >
+              Close
+            </Button>
+            {!importResult && (
+              <Button
+                onClick={handleBulkImport}
+                disabled={importing || importRows.length === 0}
+              >
+                {importing ? "Importing..." : "Start Import"}
+              </Button>
+            )}
           </DialogFooter>
         </DialogContent>
       </Dialog>

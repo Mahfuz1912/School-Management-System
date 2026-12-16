@@ -4,9 +4,10 @@ import { getSession } from "@/lib/auth";
 
 export async function GET(request: NextRequest) {
   const session = await getSession();
-  if (session?.role !== "ADMIN") {
+  if (session?.role !== "ADMIN" || !session.schoolId) {
     return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
   }
+  const schoolId = session.schoolId;
 
   try {
     const { searchParams } = new URL(request.url);
@@ -18,6 +19,7 @@ export async function GET(request: NextRequest) {
     const classId = searchParams.get("classId") ?? undefined;
 
     const where = {
+      schoolId,
       deletedAt: null,
       ...(classId && { classId }),
     };
@@ -50,33 +52,56 @@ export async function GET(request: NextRequest) {
 
 export async function POST(request: NextRequest) {
   const session = await getSession();
-  if (session?.role !== "ADMIN") {
+  if (session?.role !== "ADMIN" || !session.schoolId) {
     return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
   }
+  const schoolId = session.schoolId;
 
   try {
     const body = await request.json();
     const { name, classId } = body as { name: string; classId: string };
 
-    if (!name || !classId) {
+    const trimmedName = name?.trim();
+    if (!trimmedName || !classId) {
       return NextResponse.json(
         { error: "Name and classId are required" },
         { status: 400 },
       );
     }
 
-    const existing = await prisma.section.findFirst({
-      where: { name, classId },
+    const cls = await prisma.class.findFirst({
+      where: { id: classId, schoolId, deletedAt: null },
+      select: { id: true },
     });
-    if (existing) {
+    if (!cls) {
+      return NextResponse.json({ error: "Class not found" }, { status: 404 });
+    }
+
+    const existing = await prisma.section.findFirst({
+      where: {
+        schoolId,
+        classId,
+        name: { equals: trimmedName, mode: "insensitive" },
+      },
+    });
+    if (existing && !existing.deletedAt) {
       return NextResponse.json(
         { error: "A section with this name already exists in this class" },
         { status: 409 },
       );
     }
 
+    if (existing && existing.deletedAt) {
+      const reactivated = await prisma.section.update({
+        where: { id: existing.id },
+        data: { deletedAt: null, name: trimmedName },
+        include: { class: true },
+      });
+      return NextResponse.json(reactivated, { status: 201 });
+    }
+
     const created = await prisma.section.create({
-      data: { name, classId },
+      data: { schoolId, name: trimmedName, classId },
       include: { class: true },
     });
 

@@ -23,6 +23,8 @@ interface TeacherAssignment {
 
 interface TeacherItem {
   id: string;
+  fullName: string | null;
+  phone: string | null;
   googleEmail: string | null;
   role: "TEACHER" | "HEADTEACHER";
   createdAt: string;
@@ -87,7 +89,7 @@ export default function TeachersPage() {
         <div className="relative max-w-sm">
           <Search className="text-muted-foreground absolute top-1/2 left-3 size-4 -translate-y-1/2" />
           <Input
-            placeholder="Search by email..."
+            placeholder="Search by name, email, or phone..."
             value={search}
             onChange={(e) => setSearch(e.target.value)}
             className="pl-9"
@@ -112,7 +114,8 @@ export default function TeachersPage() {
           <Table>
             <TableHeader>
               <TableRow>
-                <TableHead>Email</TableHead>
+                <TableHead>Name</TableHead>
+                <TableHead>Email / Phone</TableHead>
                 <TableHead>Role</TableHead>
                 <TableHead>Assigned Subjects</TableHead>
                 <TableHead>Classes</TableHead>
@@ -122,7 +125,7 @@ export default function TeachersPage() {
               {teachers.length === 0 ? (
                 <TableRow>
                   <TableCell
-                    colSpan={4}
+                    colSpan={5}
                     className="text-muted-foreground text-center"
                   >
                     No teachers found
@@ -145,9 +148,17 @@ export default function TeachersPage() {
                   return (
                     <TableRow key={teacher.id}>
                       <TableCell className="font-medium">
-                        <Badge variant="outline">
-                          {teacher.googleEmail ?? "—"}
-                        </Badge>
+                        {teacher.fullName || teacher.googleEmail || "—"}
+                      </TableCell>
+                      <TableCell>
+                        <div className="space-y-0.5 text-xs">
+                          <p>{teacher.googleEmail ?? "—"}</p>
+                          {teacher.phone && (
+                            <p className="text-muted-foreground">
+                              {teacher.phone}
+                            </p>
+                          )}
+                        </div>
                       </TableCell>
                       <TableCell>
                         <Badge

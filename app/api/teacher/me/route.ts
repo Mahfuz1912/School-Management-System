@@ -1,16 +1,16 @@
 import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/db";
 import { getSession } from "@/lib/auth";
+import { requireActiveStaffSession } from "@/lib/tenant";
 
 export async function GET() {
-  const session = await getSession();
-  if (session?.role !== "TEACHER") {
-    return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
-  }
+  const auth = await requireActiveStaffSession(await getSession(), ["TEACHER"]);
+  if (!auth.ok) return auth.response;
+  const session = auth.session;
 
   try {
-    const user = await prisma.user.findUnique({
-      where: { id: session.userId },
+    const user = await prisma.user.findFirst({
+      where: { id: session.userId, deletedAt: null },
     });
 
     if (!user) {
@@ -37,10 +37,9 @@ export async function GET() {
 }
 
 export async function PATCH(request: NextRequest) {
-  const session = await getSession();
-  if (session?.role !== "TEACHER") {
-    return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
-  }
+  const auth = await requireActiveStaffSession(await getSession(), ["TEACHER"]);
+  if (!auth.ok) return auth.response;
+  const session = auth.session;
 
   try {
     const body = await request.json();
@@ -63,6 +62,14 @@ export async function PATCH(request: NextRequest) {
         { error: "No fields to update" },
         { status: 400 },
       );
+    }
+
+    const existing = await prisma.user.findFirst({
+      where: { id: session.userId, deletedAt: null },
+      select: { id: true },
+    });
+    if (!existing) {
+      return NextResponse.json({ error: "Teacher not found" }, { status: 404 });
     }
 
     const updated = await prisma.user.update({

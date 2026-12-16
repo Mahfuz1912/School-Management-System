@@ -1,16 +1,15 @@
 import { NextResponse } from "next/server";
 import { prisma } from "@/lib/db";
 import { getSession } from "@/lib/auth";
+import { requireActiveStaffSession } from "@/lib/tenant";
 
 export async function GET() {
-  const session = await getSession();
-  if (session?.role !== "TEACHER") {
-    return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
-  }
+  const auth = await requireActiveStaffSession(await getSession(), ["TEACHER"]);
+  if (!auth.ok) return auth.response;
 
   try {
     const routines = await prisma.classRoutine.findMany({
-      where: { teacherId: session.userId },
+      where: { teacherId: auth.session.userId, schoolId: auth.schoolId },
       include: { class: true, section: true, subject: true },
       orderBy: [{ dayOfWeek: "asc" }, { startTime: "asc" }],
     });

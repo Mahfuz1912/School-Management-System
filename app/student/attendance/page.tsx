@@ -157,7 +157,7 @@ export default function StudentAttendancePage() {
         </div>
       ) : data ? (
         <>
-          <div className="grid grid-cols-4 gap-4">
+          <div className="grid grid-cols-2 gap-4 sm:grid-cols-4">
             <Card>
               <CardContent className="pt-4 text-center">
                 <p className="text-2xl font-bold text-emerald-600">
@@ -187,13 +187,16 @@ export default function StudentAttendancePage() {
                 <p className="text-2xl font-bold">
                   {data.summary.total > 0
                     ? Math.round(
-                        (data.summary.present / data.summary.total) * 100,
+                        ((data.summary.present + data.summary.late) /
+                          data.summary.total) *
+                          100,
                       )
                     : 0}
                   %
                 </p>
                 <p className="text-muted-foreground text-xs">
-                  Attendance Rate
+                  Attendance Rate ({data.summary.totalSchoolDays} school day
+                  {data.summary.totalSchoolDays === 1 ? "" : "s"})
                 </p>
               </CardContent>
             </Card>
@@ -224,6 +227,7 @@ export default function StudentAttendancePage() {
                             weekday: "short",
                             month: "short",
                             day: "numeric",
+                            timeZone: "UTC",
                           })}
                         </TableCell>
                         <TableCell className="text-right">

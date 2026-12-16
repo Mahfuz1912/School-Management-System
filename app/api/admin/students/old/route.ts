@@ -1,12 +1,14 @@
 import { NextRequest, NextResponse } from "next/server";
-import { prisma } from "@/lib/db";
+import { hardDeleteStudentsByIds, prisma } from "@/lib/db";
 import { getSession } from "@/lib/auth";
+import { omitPasswordHash } from "@/lib/utils";
 
 export async function GET(request: NextRequest) {
   const session = await getSession();
-  if (session?.role !== "ADMIN") {
+  if (session?.role !== "ADMIN" || !session.schoolId) {
     return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
   }
+  const schoolId = session.schoolId;
 
   try {
     const { searchParams } = new URL(request.url);
@@ -19,6 +21,7 @@ export async function GET(request: NextRequest) {
     const classId = searchParams.get("classId") ?? undefined;
 
     const where = {
+      schoolId,
       deletedAt: null,
       renewed: false,
       ...(classId && { classId }),
@@ -44,7 +47,7 @@ export async function GET(request: NextRequest) {
     ]);
 
     return NextResponse.json({
-      data,
+      data: data.map(omitPasswordHash),
       total,
       page,
       totalPages: Math.ceil(total / limit),
@@ -60,25 +63,34 @@ export async function GET(request: NextRequest) {
 
 export async function POST(request: NextRequest) {
   const session = await getSession();
-  if (session?.role !== "ADMIN") {
+  if (session?.role !== "ADMIN" || !session.schoolId) {
     return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
   }
+  const schoolId = session.schoolId;
 
   try {
     const body = await request.json();
     const { ids } = body as { ids?: string[] };
 
     if (ids && ids.length > 0) {
-      const deleted = await prisma.student.deleteMany({
-        where: { id: { in: ids }, renewed: false },
+      const targets = await prisma.student.findMany({
+        where: { schoolId, id: { in: ids }, renewed: false },
+        select: { id: true },
       });
-      return NextResponse.json({ deleted: deleted.count });
+      const deletedCount = await hardDeleteStudentsByIds(
+        targets.map((t) => t.id),
+      );
+      return NextResponse.json({ deleted: deletedCount });
     }
 
-    const deleted = await prisma.student.deleteMany({
-      where: { renewed: false, deletedAt: null },
+    const targets = await prisma.student.findMany({
+      where: { schoolId, renewed: false, deletedAt: null },
+      select: { id: true },
     });
-    return NextResponse.json({ deleted: deleted.count });
+    const deletedCount = await hardDeleteStudentsByIds(
+      targets.map((t) => t.id),
+    );
+    return NextResponse.json({ deleted: deletedCount });
   } catch (error) {
     console.error("POST /api/admin/students/old:", error);
     return NextResponse.json(

@@ -111,6 +111,22 @@ export default function LeavePage() {
     }
   };
 
+  const handleCancel = async (id: string) => {
+    try {
+      const res = await fetch(`/api/teacher/leave?id=${encodeURIComponent(id)}`, {
+        method: "DELETE",
+      });
+      if (!res.ok) {
+        const err = await res.json();
+        throw new Error(err.error);
+      }
+      toast.success("Leave application cancelled");
+      fetchApplications();
+    } catch (e) {
+      toast.error(e instanceof Error ? e.message : "Failed to cancel");
+    }
+  };
+
   if (loading) {
     return (
       <div className="flex items-center justify-center py-20">
@@ -144,6 +160,7 @@ export default function LeavePage() {
                   <TableHead>Reason</TableHead>
                   <TableHead>Status</TableHead>
                   <TableHead>Applied On</TableHead>
+                  <TableHead className="text-right">Action</TableHead>
                 </TableRow>
               </TableHeader>
               <TableBody>
@@ -165,6 +182,18 @@ export default function LeavePage() {
                     </TableCell>
                     <TableCell className="text-muted-foreground text-sm">
                       {formatDate(app.createdAt)}
+                    </TableCell>
+                    <TableCell className="text-right">
+                      {app.status === "PENDING" && (
+                        <Button
+                          variant="ghost"
+                          size="sm"
+                          className="text-destructive"
+                          onClick={() => handleCancel(app.id)}
+                        >
+                          Cancel
+                        </Button>
+                      )}
                     </TableCell>
                   </TableRow>
                 ))}

@@ -1,6 +1,7 @@
 "use client";
 
 import { useRef } from "react";
+import Image from "next/image";
 import { User as UserIcon, Camera } from "lucide-react";
 import { toast } from "sonner";
 
@@ -59,9 +60,11 @@ export default function ImageUpload({
     <div className="flex flex-col items-center gap-2">
       <div className="relative">
         {photoUrl ? (
-          <img
+          <Image
             src={photoUrl}
             alt="Student"
+            width={80}
+            height={80}
             className={`border-border ${dim} rounded-full border-2 object-cover`}
           />
         ) : (

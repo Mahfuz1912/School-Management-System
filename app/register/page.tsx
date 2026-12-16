@@ -1,7 +1,8 @@
 "use client";
 
-import { useState, useEffect, Suspense } from "react";
+import { useState, useEffect, useCallback, Suspense } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
+import { createBrowserClient } from "@/lib/supabase-browser";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import {
@@ -13,6 +14,7 @@ import {
 } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import { toast } from "sonner";
+import { GoogleIcon } from "@/components/google-icon";
 
 type Step = "verify" | "register";
 
@@ -43,10 +45,23 @@ function RegisterForm() {
   const [password, setPassword] = useState("");
   const [confirmPassword, setConfirmPassword] = useState("");
 
-  const doVerifyEmail = async (emailToVerify?: string) => {
-    const targetEmail = (emailToVerify ?? email).trim();
+  const doVerifyEmail = useCallback(async (emailToVerify?: string) => {
+    const supabase = createBrowserClient();
+    const {
+      data: { session },
+    } = await supabase.auth.getSession();
+
+    const targetEmail = (emailToVerify ?? email ?? session?.user?.email ?? "").trim();
     if (!targetEmail) {
-      toast.error("Please enter your email address.");
+      toast.error("Please verify your email with Google first.");
+      return;
+    }
+
+    if (
+      !session?.access_token ||
+      session.user?.email?.toLowerCase() !== targetEmail.toLowerCase()
+    ) {
+      toast.error("Please verify email ownership using Google Sign-In first.");
       return;
     }
 
@@ -54,7 +69,10 @@ function RegisterForm() {
     try {
       const res = await fetch("/api/auth/staff/verify-email", {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${session.access_token}`,
+        },
         body: JSON.stringify({ email: targetEmail }),
       });
 
@@ -64,6 +82,7 @@ function RegisterForm() {
         return;
       }
 
+      setEmail(data.email ?? targetEmail);
       setVerifiedRole(data.role);
       setVerifiedFullName(data.fullName ?? "");
       setFullName(data.fullName ?? "");
@@ -74,20 +93,59 @@ function RegisterForm() {
     } finally {
       setLoading(false);
     }
-  };
+  }, [email]);
 
-  // Auto-verify if email came from URL (e.g. OAuth redirect)
+  // Handle Google OAuth code/hash callback or existing session on /register
   useEffect(() => {
-    if (emailFromUrl && step === "verify") {
-      // eslint-disable-next-line react-hooks/set-state-in-effect
-      void doVerifyEmail(emailFromUrl);
+    const code = searchParams.get("code");
+    const hasHash =
+      typeof window !== "undefined" &&
+      window.location.hash.includes("access_token");
+
+    async function init() {
+      const supabase = createBrowserClient();
+      if (code) {
+        await supabase.auth.exchangeCodeForSession(code);
+      }
+      const {
+        data: { session },
+      } = await supabase.auth.getSession();
+
+      if (session?.user?.email && step === "verify") {
+        const candidateEmail = emailFromUrl || session.user.email;
+        if (session.user.email.toLowerCase() === candidateEmail.toLowerCase()) {
+          void doVerifyEmail(candidateEmail);
+        }
+      } else if (hasHash && session?.user?.email && step === "verify") {
+        void doVerifyEmail(session.user.email);
+      }
     }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [emailFromUrl]);
+
+    if (emailFromUrl || code || hasHash) {
+      void init();
+    }
+  }, [emailFromUrl, searchParams, step, doVerifyEmail]);
+
+  const handleGoogleVerify = async () => {
+    const supabase = createBrowserClient();
+    const { error } = await supabase.auth.signInWithOAuth({
+      provider: "google",
+      options: {
+        redirectTo: `${window.location.origin}/register`,
+        queryParams: {
+          access_type: "offline",
+          prompt: "consent",
+        },
+      },
+    });
+    if (error) {
+      toast.error("Could not start Google verification. Please try again.");
+    }
+  };
 
   const handleVerifySubmit = (e: React.FormEvent) => {
     e.preventDefault();
-    doVerifyEmail();
+    void doVerifyEmail();
   };
 
   const handleRegister = async (e: React.FormEvent) => {
@@ -110,11 +168,24 @@ function RegisterForm() {
       return;
     }
 
+    const supabase = createBrowserClient();
+    const {
+      data: { session },
+    } = await supabase.auth.getSession();
+    if (!session?.access_token) {
+      toast.error("Verification session expired. Please verify with Google again.");
+      setStep("verify");
+      return;
+    }
+
     setLoading(true);
     try {
       const res = await fetch("/api/auth/staff/register", {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${session.access_token}`,
+        },
         body: JSON.stringify({
           email,
           password,
@@ -151,7 +222,7 @@ function RegisterForm() {
           </CardTitle>
           <CardDescription>
             {step === "verify"
-              ? "Enter the email assigned by your administrator to verify your account."
+              ? "Verify your administrator-assigned Google email to continue."
               : `Welcome, ${verifiedFullName || email}. Create your password to continue.`}
           </CardDescription>
         </CardHeader>
@@ -159,9 +230,18 @@ function RegisterForm() {
           {/* ─── Step 1: Verify Email ─── */}
           {step === "verify" && (
             <form onSubmit={handleVerifySubmit} className="space-y-4">
+              <Button
+                type="button"
+                variant="outline"
+                className="w-full"
+                onClick={handleGoogleVerify}
+              >
+                <GoogleIcon className="mr-2 size-4" />
+                Verify with Google
+              </Button>
               <div className="space-y-1.5">
                 <label className="text-sm font-medium">
-                  Administrator-assigned email
+                  Or continue with already-verified email
                 </label>
                 <Input
                   type="email"
@@ -176,7 +256,7 @@ function RegisterForm() {
                 className="w-full"
                 disabled={loading || !email.trim()}
               >
-                {loading ? "Verifying..." : "Verify Email"}
+                {loading ? "Verifying..." : "Continue"}
               </Button>
               <Button
                 type="button"

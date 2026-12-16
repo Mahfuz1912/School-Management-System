@@ -1,13 +1,14 @@
 import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/db";
 import { getSession } from "@/lib/auth";
+import { requireActiveStaffSession } from "@/lib/tenant";
 import { getSupabaseAdmin } from "@/lib/supabaseClient";
+import { validateImageFile } from "@/lib/utils";
 
 export async function POST(request: NextRequest) {
-  const session = await getSession();
-  if (session?.role !== "ADMIN") {
-    return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
-  }
+  const auth = await requireActiveStaffSession(await getSession(), ["ADMIN"]);
+  if (!auth.ok) return auth.response;
+  const schoolId = auth.schoolId;
 
   try {
     const formData = await request.formData();
@@ -16,7 +17,14 @@ export async function POST(request: NextRequest) {
       return NextResponse.json({ error: "No file provided" }, { status: 400 });
     }
 
-    const school = await prisma.school.findFirst();
+    const validation = validateImageFile(file);
+    if (!validation.ok) {
+      return NextResponse.json({ error: validation.error }, { status: 400 });
+    }
+
+    const school = await prisma.school.findUnique({
+      where: { id: schoolId },
+    });
     if (!school) {
       return NextResponse.json(
         { error: "No school record found" },
@@ -26,7 +34,6 @@ export async function POST(request: NextRequest) {
 
     const admin = getSupabaseAdmin();
 
-    // Ensure bucket exists
     const { error: bucketError } =
       await admin.storage.getBucket("school-logos");
     if (bucketError) {
@@ -35,13 +42,12 @@ export async function POST(request: NextRequest) {
       });
     }
 
-    const ext = file.name.split(".").pop() ?? "png";
-    const filename = `logo-${school.id}-${Date.now()}.${ext}`;
+    const filename = `${school.id}/logo-${Date.now()}.${validation.ext}`;
 
     const buffer = Buffer.from(await file.arrayBuffer());
     const { error: uploadError } = await admin.storage
       .from("school-logos")
-      .upload(filename, buffer, { contentType: file.type });
+      .upload(filename, buffer, { contentType: file.type, upsert: true });
 
     if (uploadError) {
       console.error("Upload error:", uploadError);

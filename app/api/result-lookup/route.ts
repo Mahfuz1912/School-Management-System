@@ -1,14 +1,31 @@
 import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/db";
+import { checkRateLimitDistributed } from "@/lib/utils";
+import {
+  selectPreferredGradeSystem,
+  summarizeExamSubjects,
+} from "@/lib/grading";
 
 export async function POST(request: NextRequest) {
   try {
+    const ip =
+      request.headers.get("x-forwarded-for")?.split(",")[0]?.trim() ||
+      request.headers.get("x-real-ip") ||
+      "unknown";
+    if (!(await checkRateLimitDistributed(`result-lookup:${ip}`, 15, 5 * 60 * 1000))) {
+      return NextResponse.json(
+        { error: "Too many lookup requests. Please wait a few minutes." },
+        { status: 429 },
+      );
+    }
+
     const body = await request.json();
-    const { phone, studentId, classId, sectionId } = body as {
+    const { phone, studentId, classId, sectionId, schoolSlug } = body as {
       phone: string;
       studentId: string;
       classId: string;
       sectionId: string;
+      schoolSlug?: string;
     };
 
     if (!phone || !studentId || !classId || !sectionId) {
@@ -24,12 +41,18 @@ export async function POST(request: NextRequest) {
     else if (cleaned.startsWith("880")) formatted = `+${cleaned}`;
     else formatted = `+${cleaned}`;
 
+    const normalizedSlug = schoolSlug?.trim().toLowerCase();
+
     const student = await prisma.student.findFirst({
       where: {
         studentIdNumber: studentId.trim(),
         classId,
         sectionId,
         deletedAt: null,
+        school: {
+          ...(normalizedSlug ? { slug: normalizedSlug } : {}),
+          status: { in: ["TRIAL", "ACTIVE"] },
+        },
         OR: [
           { guardianPhoneNumber: phone.trim() },
           { guardianPhoneNumber: formatted },
@@ -37,6 +60,7 @@ export async function POST(request: NextRequest) {
       },
       select: {
         id: true,
+        schoolId: true,
         studentIdNumber: true,
         fullName: true,
         class: { select: { name: true } },
@@ -51,14 +75,25 @@ export async function POST(request: NextRequest) {
       );
     }
 
-    const examMarks = await prisma.examMark.findMany({
-      where: { studentId: student.id },
-      include: {
-        subject: true,
-        exam: { include: { examType: true } },
-      },
-      orderBy: { exam: { date: "desc" } },
-    });
+    const [examMarks, gradeSystems] = await Promise.all([
+      prisma.examMark.findMany({
+        where: {
+          studentId: student.id,
+          exam: { isPublished: true },
+        },
+        include: {
+          subject: true,
+          exam: { include: { examType: true } },
+        },
+        orderBy: { exam: { date: "desc" } },
+      }),
+      prisma.gradeSystem.findMany({
+        where: { schoolId: student.schoolId },
+        include: { rules: { orderBy: { minMarks: "desc" } } },
+      }),
+    ]);
+
+    const activeGradeSystem = selectPreferredGradeSystem(gradeSystems);
 
     const examMap = new Map<
       string,
@@ -71,11 +106,7 @@ export async function POST(request: NextRequest) {
           subjectName: string;
           marksObtained: number;
           totalMarks: number;
-          percentage: number;
         }[];
-        totalObtained: number;
-        totalPossible: number;
-        overallPercentage: number;
       }
     >();
 
@@ -86,36 +117,29 @@ export async function POST(request: NextRequest) {
         examDate: mark.exam.date,
         examType: mark.exam.examType?.name ?? "",
         subjects: [],
-        totalObtained: 0,
-        totalPossible: 0,
-        overallPercentage: 0,
       };
-      const pct =
-        mark.totalMarks > 0
-          ? Math.round((mark.marksObtained / mark.totalMarks) * 10000) / 100
-          : 0;
       existing.subjects.push({
         subjectName: mark.subject.name,
         marksObtained: mark.marksObtained,
         totalMarks: mark.totalMarks,
-        percentage: pct,
       });
-      existing.totalObtained += mark.marksObtained;
-      existing.totalPossible += mark.totalMarks;
       examMap.set(mark.examId, existing);
     }
 
-    const exams = Array.from(examMap.values()).map((e) => ({
-      ...e,
-      overallPercentage:
-        e.totalPossible > 0
-          ? Math.round((e.totalObtained / e.totalPossible) * 10000) / 100
-          : 0,
-    }));
+    const exams = Array.from(examMap.values()).map((e) => {
+      const summary = summarizeExamSubjects(e.subjects, activeGradeSystem);
+      return {
+        examId: e.examId,
+        examName: e.examName,
+        examDate: e.examDate,
+        examType: e.examType,
+        ...summary,
+      };
+    });
 
     const now = new Date();
-    const startDate = new Date(now.getFullYear(), now.getMonth(), 1);
-    const endDate = new Date(now.getFullYear(), now.getMonth() + 1, 0);
+    const startDate = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), 1));
+    const endDate = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() + 1, 0));
 
     const attendanceRecords = await prisma.attendance.findMany({
       where: {

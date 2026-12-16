@@ -2,7 +2,8 @@
 
 import { useEffect, useState } from "react";
 import { toast } from "sonner";
-import { Users, UserCheck, UserX, TrendingUp } from "lucide-react";
+import { Users, UserCheck, UserX, TrendingUp, Download } from "lucide-react";
+import { Button } from "@/components/ui/button";
 import {
   Card,
   CardContent,
@@ -52,8 +53,12 @@ interface DashboardData {
 }
 
 function formatDate(dateStr: string) {
-  const d = new Date(dateStr);
-  return d.toLocaleDateString("en-US", { month: "short", day: "numeric" });
+  const d = new Date(`${dateStr}T00:00:00Z`);
+  return d.toLocaleDateString("en-US", {
+    month: "short",
+    day: "numeric",
+    timeZone: "UTC",
+  });
 }
 
 function percentColor(pct: number) {
@@ -70,6 +75,7 @@ function barColor(pct: number) {
 
 export default function AttendanceDashboardPage() {
   const [data, setData] = useState<DashboardData | null>(null);
+  const [days, setDays] = useState(30);
   const [loading, setLoading] = useState(true);
 
   useEffect(() => {
@@ -77,7 +83,7 @@ export default function AttendanceDashboardPage() {
     async function load() {
       try {
         const res = await fetch(
-          "/api/headteacher/attendance/dashboard?days=30",
+          `/api/headteacher/attendance/dashboard?days=${days}`,
         );
         if (!res.ok) throw new Error();
         const json: DashboardData = await res.json();
@@ -92,7 +98,7 @@ export default function AttendanceDashboardPage() {
     return () => {
       cancelled = true;
     };
-  }, []);
+  }, [days]);
 
   if (loading) {
     return (
@@ -108,9 +114,48 @@ export default function AttendanceDashboardPage() {
     (a, b) => new Date(a.date).getTime() - new Date(b.date).getTime(),
   );
 
+  const handleExportCsv = () => {
+    if (sorted.length === 0) return;
+    const headers = ["Date", "Present", "Absent", "Late", "Total", "Percentage"];
+    const rows = sorted.map((r) => [
+      r.date,
+      r.present,
+      r.absent,
+      r.late,
+      r.total,
+      `${r.percentage.toFixed(1)}%`,
+    ]);
+    const csv = [headers.join(","), ...rows.map((r) => r.join(","))].join("\n");
+    const blob = new Blob([csv], { type: "text/csv;charset=utf-8;" });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = `attendance-trend-${days}d.csv`;
+    a.click();
+    URL.revokeObjectURL(url);
+  };
+
   return (
     <div className="space-y-6">
-      <h1 className="text-2xl font-bold">Attendance Dashboard</h1>
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <h1 className="text-2xl font-bold">Attendance Dashboard</h1>
+        <div className="flex items-center gap-2">
+          <select
+            value={days}
+            onChange={(e) => setDays(parseInt(e.target.value, 10))}
+            className="border-input bg-background h-9 rounded-md border px-3 text-sm"
+          >
+            <option value={7}>Last 7 Days</option>
+            <option value={14}>Last 14 Days</option>
+            <option value={30}>Last 30 Days</option>
+            <option value={90}>Last 90 Days</option>
+          </select>
+          <Button variant="outline" size="sm" onClick={handleExportCsv}>
+            <Download className="mr-1 size-4" />
+            Export CSV
+          </Button>
+        </div>
+      </div>
 
       <div>
         <h2 className="mb-3 text-lg font-semibold">Today&apos;s Summary</h2>
@@ -200,7 +245,7 @@ export default function AttendanceDashboardPage() {
 
       <div>
         <h2 className="mb-3 text-lg font-semibold">
-          Daily Trend (Last 30 Days)
+          Daily Trend (Last {days} Days)
         </h2>
         <Card>
           <CardContent className="pt-4">

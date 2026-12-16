@@ -2,10 +2,17 @@ import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/db";
 import { getSession } from "@/lib/auth";
 import { getSupabaseAdmin } from "@/lib/supabaseClient";
+import { validateImageFile } from "@/lib/utils";
 
 export async function GET() {
+  const session = await getSession();
+  if (session?.role !== "ADMIN" || !session.schoolId) {
+    return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+  }
+
   try {
     const slides = await prisma.carouselSlide.findMany({
+      where: { schoolId: session.schoolId },
       orderBy: { order: "asc" },
     });
     return NextResponse.json(slides);
@@ -20,9 +27,11 @@ export async function GET() {
 
 export async function POST(request: NextRequest) {
   const session = await getSession();
-  if (session?.role !== "ADMIN") {
+  if (session?.role !== "ADMIN" || !session.schoolId) {
     return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
   }
+
+  const schoolId = session.schoolId;
 
   try {
     const formData = await request.formData();
@@ -38,11 +47,9 @@ export async function POST(request: NextRequest) {
       );
     }
 
-    if (!file.type.startsWith("image/")) {
-      return NextResponse.json(
-        { error: "Only image files are allowed" },
-        { status: 400 },
-      );
+    const validation = validateImageFile(file);
+    if (!validation.ok) {
+      return NextResponse.json({ error: validation.error }, { status: 400 });
     }
 
     const admin = getSupabaseAdmin();
@@ -53,8 +60,7 @@ export async function POST(request: NextRequest) {
       await admin.storage.createBucket("carousel-slides", { public: true });
     }
 
-    const ext = file.name.split(".").pop() ?? "jpg";
-    const filename = `slide-${Date.now()}.${ext}`;
+    const filename = `${schoolId}/slide-${Date.now()}.${validation.ext}`;
     const buffer = Buffer.from(await file.arrayBuffer());
 
     const { error: uploadError } = await admin.storage
@@ -75,6 +81,7 @@ export async function POST(request: NextRequest) {
 
     const slide = await prisma.carouselSlide.create({
       data: {
+        schoolId,
         imageUrl: publicUrl,
         title,
         paragraph,

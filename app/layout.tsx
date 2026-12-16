@@ -14,8 +14,9 @@ const geistMono = Geist_Mono({
 });
 
 export const metadata: Metadata = {
-  title: "SUPA Project",
-  description: "School Management System",
+  title: "SUPA Campus — Multi-Tenant School Management SaaS",
+  description:
+    "Cloud school management SaaS with isolated school portals, attendance, results, fee receipts, and parent access.",
 };
 
 export default function RootLayout({

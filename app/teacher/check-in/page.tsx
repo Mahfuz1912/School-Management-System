@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useEffect } from "react";
+import { useState, useEffect, useCallback } from "react";
 import { toast } from "sonner";
 import { Check, Clock, X } from "lucide-react";
 import {
@@ -11,6 +11,14 @@ import {
   CardTitle,
 } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
+import {
+  Table,
+  TableBody,
+  TableCell,
+  TableHead,
+  TableHeader,
+  TableRow,
+} from "@/components/ui/table";
 
 const STATUS_OPTIONS = [
   {
@@ -33,21 +41,53 @@ const STATUS_OPTIONS = [
   },
 ] as const;
 
+interface HistoryEntry {
+  id: string;
+  date: string;
+  status: "PRESENT" | "LATE" | "ABSENT";
+}
+
+function statusBadgeClass(status: string) {
+  if (status === "PRESENT") return "bg-green-100 text-green-800";
+  if (status === "LATE") return "bg-yellow-100 text-yellow-800";
+  return "bg-red-100 text-red-800";
+}
+
 export default function CheckInPage() {
   const [currentStatus, setCurrentStatus] = useState<string | null>(null);
+  const [history, setHistory] = useState<HistoryEntry[]>([]);
   const [saving, setSaving] = useState(false);
   const [loading, setLoading] = useState(true);
 
-  useEffect(() => {
-    let cancelled = false;
-    async function init() {
+  const loadCheckIn = useCallback(async () => {
+    try {
       const res = await fetch("/api/teacher/attendance/self");
-      if (!res.ok || cancelled) return;
+      if (!res.ok) throw new Error();
       const data = await res.json();
-      setCurrentStatus(data.status);
+      setCurrentStatus(data.status ?? null);
+      setHistory(data.history ?? []);
+    } catch {
+      toast.error("Failed to load check-in status");
+    } finally {
       setLoading(false);
     }
-    init();
+  }, []);
+
+  useEffect(() => {
+    let cancelled = false;
+    fetch("/api/teacher/attendance/self")
+      .then((res) => (res.ok ? res.json() : Promise.reject(new Error())))
+      .then((data) => {
+        if (cancelled) return;
+        setCurrentStatus(data.status ?? null);
+        setHistory(data.history ?? []);
+      })
+      .catch(() => {
+        if (!cancelled) toast.error("Failed to load check-in status");
+      })
+      .finally(() => {
+        if (!cancelled) setLoading(false);
+      });
     return () => {
       cancelled = true;
     };
@@ -65,8 +105,8 @@ export default function CheckInPage() {
         const err = await res.json();
         throw new Error(err.error);
       }
-      setCurrentStatus(status);
       toast.success(`Checked in as ${status.toLowerCase()}`);
+      await loadCheckIn();
     } catch (e) {
       toast.error(e instanceof Error ? e.message : "Failed to check in");
     } finally {
@@ -99,13 +139,7 @@ export default function CheckInPage() {
               <span className="text-sm">Status:</span>
               <Badge
                 variant="secondary"
-                className={
-                  currentStatus === "PRESENT"
-                    ? "bg-green-100 text-green-800"
-                    : currentStatus === "LATE"
-                      ? "bg-yellow-100 text-yellow-800"
-                      : "bg-red-100 text-red-800"
-                }
+                className={statusBadgeClass(currentStatus)}
               >
                 {currentStatus}
               </Badge>
@@ -126,9 +160,10 @@ export default function CheckInPage() {
               {STATUS_OPTIONS.map(({ value, label, icon: Icon, color }) => (
                 <button
                   key={value}
+                  type="button"
                   disabled={saving}
                   onClick={() => handleCheckIn(value)}
-                  className={`hover:bg-accent flex flex-col items-center gap-2 rounded-lg border p-4 transition-colors disabled:opacity-50`}
+                  className="hover:bg-accent flex flex-col items-center gap-2 rounded-lg border p-4 transition-colors disabled:opacity-50"
                 >
                   <div className={`rounded-full p-2 ${color}`}>
                     <Icon className="size-5" />
@@ -140,6 +175,53 @@ export default function CheckInPage() {
           </CardContent>
         </Card>
       )}
+
+      <Card>
+        <CardHeader>
+          <CardTitle className="text-base">
+            Recent Check-in History (Last 14 Days)
+          </CardTitle>
+        </CardHeader>
+        <CardContent>
+          {history.length === 0 ? (
+            <p className="text-muted-foreground text-sm">
+              No check-in history yet.
+            </p>
+          ) : (
+            <Table>
+              <TableHeader>
+                <TableRow>
+                  <TableHead>Date</TableHead>
+                  <TableHead>Status</TableHead>
+                </TableRow>
+              </TableHeader>
+              <TableBody>
+                {history.map((h) => (
+                  <TableRow key={h.id}>
+                    <TableCell>
+                      {new Date(h.date).toLocaleDateString("en-US", {
+                        weekday: "short",
+                        month: "short",
+                        day: "numeric",
+                        year: "numeric",
+                        timeZone: "UTC",
+                      })}
+                    </TableCell>
+                    <TableCell>
+                      <Badge
+                        variant="secondary"
+                        className={statusBadgeClass(h.status)}
+                      >
+                        {h.status}
+                      </Badge>
+                    </TableCell>
+                  </TableRow>
+                ))}
+              </TableBody>
+            </Table>
+          )}
+        </CardContent>
+      </Card>
     </div>
   );
 }

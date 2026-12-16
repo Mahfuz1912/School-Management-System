@@ -14,7 +14,6 @@ import {
   TableRow,
 } from "@/components/ui/table";
 import { Badge } from "@/components/ui/badge";
-import { Checkbox } from "@/components/ui/checkbox";
 
 interface Assignment {
   id: string;
@@ -23,12 +22,14 @@ interface Assignment {
   section: { id: string; name: string };
 }
 
+type AttendanceStatus = "PRESENT" | "LATE" | "ABSENT";
+
 interface StudentRow {
   studentId: string;
   fullName: string;
   studentIdNumber: string;
   classRoll: number | null;
-  present: boolean;
+  status: AttendanceStatus;
 }
 
 export default function AttendancePage() {
@@ -46,14 +47,17 @@ export default function AttendancePage() {
 
   useEffect(() => {
     let cancelled = false;
-    async function init() {
-      const res = await fetch("/api/teacher/assignments");
-      if (!res.ok || cancelled) return;
-      const data: Assignment[] = await res.json();
-      setAssignments(data);
-      setLoading(false);
-    }
-    init();
+    fetch("/api/teacher/assignments")
+      .then((res) => (res.ok ? res.json() : Promise.reject(new Error())))
+      .then((data: Assignment[]) => {
+        if (!cancelled) setAssignments(data);
+      })
+      .catch(() => {
+        if (!cancelled) toast.error("Failed to load assignments");
+      })
+      .finally(() => {
+        if (!cancelled) setLoading(false);
+      });
     return () => {
       cancelled = true;
     };
@@ -97,13 +101,13 @@ export default function AttendancePage() {
             fullName: string;
             studentIdNumber: string;
             classRoll: number | null;
-            status: string | null;
+            status: AttendanceStatus | null;
           }) => ({
             studentId: s.studentId,
             fullName: s.fullName,
             studentIdNumber: s.studentIdNumber,
             classRoll: s.classRoll,
-            present: s.status === "PRESENT",
+            status: s.status ?? "ABSENT",
           }),
         ),
       );
@@ -116,10 +120,10 @@ export default function AttendancePage() {
 
   const handleComboChange = (value: string) => {
     const [classId, sectionId] = value.split("|");
-    setSelectedClassId(classId);
-    setSelectedSectionId(sectionId);
+    setSelectedClassId(classId ?? "");
+    setSelectedSectionId(sectionId ?? "");
     if (classId && sectionId) {
-      fetchStudents(classId, sectionId, date);
+      void fetchStudents(classId, sectionId, date);
     } else {
       setStudents([]);
     }
@@ -128,24 +132,18 @@ export default function AttendancePage() {
   const handleDateChange = (newDate: string) => {
     setDate(newDate);
     if (selectedClassId && selectedSectionId) {
-      fetchStudents(selectedClassId, selectedSectionId, newDate);
+      void fetchStudents(selectedClassId, selectedSectionId, newDate);
     }
   };
 
-  const togglePresent = (studentId: string) => {
+  const setStudentStatus = (studentId: string, status: AttendanceStatus) => {
     setStudents((prev) =>
-      prev.map((s) =>
-        s.studentId === studentId ? { ...s, present: !s.present } : s,
-      ),
+      prev.map((s) => (s.studentId === studentId ? { ...s, status } : s)),
     );
   };
 
-  const markAllPresent = () => {
-    setStudents((prev) => prev.map((s) => ({ ...s, present: true })));
-  };
-
-  const markAllAbsent = () => {
-    setStudents((prev) => prev.map((s) => ({ ...s, present: false })));
+  const markAll = (status: AttendanceStatus) => {
+    setStudents((prev) => prev.map((s) => ({ ...s, status })));
   };
 
   const handleSubmit = async () => {
@@ -156,7 +154,7 @@ export default function AttendancePage() {
 
     const entries = students.map((s) => ({
       studentId: s.studentId,
-      status: s.present ? ("PRESENT" as const) : ("ABSENT" as const),
+      status: s.status,
     }));
 
     setSaving(true);
@@ -197,8 +195,9 @@ export default function AttendancePage() {
     );
   }
 
-  const presentCount = students.filter((s) => s.present).length;
-  const absentCount = students.length - presentCount;
+  const presentCount = students.filter((s) => s.status === "PRESENT").length;
+  const lateCount = students.filter((s) => s.status === "LATE").length;
+  const absentCount = students.filter((s) => s.status === "ABSENT").length;
 
   return (
     <div className="space-y-6">
@@ -206,8 +205,8 @@ export default function AttendancePage() {
 
       <div className="flex flex-wrap items-end gap-4">
         <div className="space-y-1">
-          <label className="text-muted-foreground text-sm font-medium">
-            Class & Section
+          <label className="text-muted-foreground block text-sm font-medium">
+            Class &amp; Section
           </label>
           <select
             value={
@@ -218,7 +217,7 @@ export default function AttendancePage() {
             onChange={(e) => handleComboChange(e.target.value)}
             className="border-input bg-background rounded-md border px-3 py-2 text-sm"
           >
-            <option value="">Select class & section</option>
+            <option value="">Select class &amp; section</option>
             {combos.map((c) => (
               <option
                 key={`${c.classId}-${c.sectionId}`}
@@ -230,7 +229,7 @@ export default function AttendancePage() {
           </select>
         </div>
         <div className="space-y-1">
-          <label className="text-muted-foreground text-sm font-medium">
+          <label className="text-muted-foreground block text-sm font-medium">
             Date
           </label>
           <Input
@@ -254,29 +253,40 @@ export default function AttendancePage() {
       {students.length > 0 && !fetchingStudents && (
         <Card>
           <CardHeader>
-            <CardTitle className="flex items-center justify-between">
-              <div className="flex items-center gap-3">
+            <CardTitle className="flex flex-wrap items-center justify-between gap-3">
+              <div className="flex flex-wrap items-center gap-2">
                 <span>{students.length} students</span>
-                <Badge variant="default">{presentCount} present</Badge>
+                <Badge className="bg-emerald-600">{presentCount} present</Badge>
+                <Badge className="bg-amber-500 text-white">
+                  {lateCount} late
+                </Badge>
                 <Badge variant="destructive">{absentCount} absent</Badge>
               </div>
               <div className="flex gap-2">
-                <Button variant="outline" size="sm" onClick={markAllPresent}>
+                <Button
+                  variant="outline"
+                  size="sm"
+                  onClick={() => markAll("PRESENT")}
+                >
                   All Present
                 </Button>
-                <Button variant="outline" size="sm" onClick={markAllAbsent}>
+                <Button
+                  variant="outline"
+                  size="sm"
+                  onClick={() => markAll("ABSENT")}
+                >
                   All Absent
                 </Button>
               </div>
             </CardTitle>
           </CardHeader>
-          <CardContent>
+          <CardContent className="overflow-x-auto">
             <Table>
               <TableHeader>
                 <TableRow>
                   <TableHead className="w-16">Roll</TableHead>
                   <TableHead>Name</TableHead>
-                  <TableHead className="w-24 text-center">Present</TableHead>
+                  <TableHead className="text-right">Status</TableHead>
                 </TableRow>
               </TableHeader>
               <TableBody>
@@ -290,11 +300,33 @@ export default function AttendancePage() {
                     <TableCell className="font-medium">
                       {student.fullName}
                     </TableCell>
-                    <TableCell className="text-center">
-                      <Checkbox
-                        checked={student.present}
-                        onCheckedChange={() => togglePresent(student.studentId)}
-                      />
+                    <TableCell className="text-right">
+                      <div className="inline-flex gap-1">
+                        {(["PRESENT", "LATE", "ABSENT"] as const).map((st) => (
+                          <Button
+                            key={st}
+                            type="button"
+                            size="sm"
+                            variant={
+                              student.status === st ? "default" : "outline"
+                            }
+                            className={
+                              student.status === st
+                                ? st === "PRESENT"
+                                  ? "bg-emerald-600 hover:bg-emerald-700"
+                                  : st === "LATE"
+                                    ? "bg-amber-500 hover:bg-amber-600"
+                                    : "bg-red-600 hover:bg-red-700"
+                                : ""
+                            }
+                            onClick={() =>
+                              setStudentStatus(student.studentId, st)
+                            }
+                          >
+                            {st.charAt(0) + st.slice(1).toLowerCase()}
+                          </Button>
+                        ))}
+                      </div>
                     </TableCell>
                   </TableRow>
                 ))}

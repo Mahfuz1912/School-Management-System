@@ -1,6 +1,7 @@
 "use client";
 
 import { useState, useEffect } from "react";
+import Image from "next/image";
 import { toast } from "sonner";
 import { Plus, Trash2, Pencil, GripVertical } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -185,9 +186,11 @@ export default function CarouselPage() {
             <Card key={slide.id}>
               <CardContent className="flex items-center gap-4 py-4">
                 <GripVertical className="text-muted-foreground size-5 shrink-0" />
-                <img
+                <Image
                   src={slide.imageUrl}
                   alt={slide.title}
+                  width={160}
+                  height={96}
                   className="h-24 w-40 shrink-0 rounded object-cover"
                 />
                 <div className="min-w-0 flex-1">
@@ -243,9 +246,12 @@ export default function CarouselPage() {
                 onChange={(e) => setAddFile(e.target.files?.[0] ?? null)}
               />
               {addFile && (
-                <img
+                <Image
                   src={URL.createObjectURL(addFile)}
                   alt="Preview"
+                  width={400}
+                  height={128}
+                  unoptimized
                   className="h-32 w-full rounded object-cover"
                 />
               )}
@@ -288,9 +294,11 @@ export default function CarouselPage() {
           </DialogHeader>
           {editTarget && (
             <div className="space-y-4">
-              <img
+              <Image
                 src={editTarget.imageUrl}
                 alt={editTarget.title}
+                width={400}
+                height={128}
                 className="h-32 w-full rounded object-cover"
               />
               <Input

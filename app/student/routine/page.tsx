@@ -12,6 +12,7 @@ import {
   TableRow,
 } from "@/components/ui/table";
 import { CalendarDays } from "lucide-react";
+import { formatRoutineTime } from "@/lib/utils";
 
 interface Period {
   id: string;
@@ -25,15 +26,6 @@ interface DaySchedule {
   day: string;
   dayOfWeek: number;
   periods: Period[];
-}
-
-function formatTime(time: string): string {
-  // time comes as "HH:MM:SS" or "HH:MM"
-  const [h, m] = time.split(":");
-  const hour = parseInt(h ?? "0", 10);
-  const ampm = hour >= 12 ? "PM" : "AM";
-  const hour12 = hour % 12 || 12;
-  return `${hour12}:${m} ${ampm}`;
 }
 
 export default function StudentRoutinePage() {
@@ -113,7 +105,8 @@ export default function StudentRoutinePage() {
                     {day.periods.map((p) => (
                       <TableRow key={p.id}>
                         <TableCell className="font-mono text-sm">
-                          {formatTime(p.startTime)} — {formatTime(p.endTime)}
+                          {formatRoutineTime(p.startTime)} —{" "}
+                          {formatRoutineTime(p.endTime)}
                         </TableCell>
                         <TableCell className="font-medium">
                           {p.subject}

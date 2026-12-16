@@ -5,33 +5,30 @@ import {
   getDashboardPath,
   type SessionPayload,
 } from "@/lib/auth";
+import { findSchoolBySlugOrEiin, isSchoolAccessible } from "@/lib/tenant";
+import { checkRateLimitDistributed, getClientIp } from "@/lib/utils";
 import bcrypt from "bcryptjs";
 import { z } from "zod";
 
-// ──────────────────────────────────────────────────────────────
-// POST /api/auth/student/login
-//
-// Custom credential-based login: Student ID Number + password.
-//
-// Security features:
-//   • Account lockout after 5 consecutive failed attempts
-//     (30-minute lockout window).
-//   • Rate limiting is handled at the middleware / edge level;
-//     this route enforces the lockout check.
-//   • Initial password = studentIdNumber; mustChangePassword
-//     forces the user to set a new one before accessing anything.
-// ──────────────────────────────────────────────────────────────
-
 const LOCKOUT_THRESHOLD = 5;
-const LOCKOUT_DURATION_MS = 30 * 60 * 1000; // 30 minutes
+const LOCKOUT_DURATION_MS = 30 * 60 * 1000;
 
 const bodySchema = z.object({
-  studentIdNumber: z.string().min(1, "Student ID is required"),
+  studentIdNumber: z.string().trim().min(1, "Student ID is required"),
   password: z.string().min(1, "Password is required"),
+  schoolSlug: z.string().trim().optional(),
 });
 
 export async function POST(req: NextRequest) {
   try {
+    const ip = getClientIp(req);
+    if (!(await checkRateLimitDistributed(`student-login:${ip}`, 30, 10 * 60 * 1000))) {
+      return NextResponse.json(
+        { error: "Too many login attempts. Please wait a few minutes." },
+        { status: 429 },
+      );
+    }
+
     const body = await req.json();
     const parsed = bodySchema.safeParse(body);
     if (!parsed.success) {
@@ -41,11 +38,54 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    const { studentIdNumber, password } = parsed.data;
+    const { studentIdNumber, password, schoolSlug } = parsed.data;
 
-    const student = await prisma.student.findUnique({
-      where: { studentIdNumber },
-    });
+    let student = null;
+
+    if (schoolSlug) {
+      const school = await findSchoolBySlugOrEiin(schoolSlug);
+      if (!school) {
+        return NextResponse.json(
+          { error: "School not found for the given code." },
+          { status: 404 },
+        );
+      }
+      student = await prisma.student.findUnique({
+        where: {
+          schoolId_studentIdNumber: {
+            schoolId: school.id,
+            studentIdNumber,
+          },
+        },
+        include: {
+          school: {
+            select: { id: true, slug: true, status: true, trialEndsAt: true },
+          },
+        },
+      });
+    } else {
+      const matches = await prisma.student.findMany({
+        where: { studentIdNumber, deletedAt: null },
+        include: {
+          school: {
+            select: { id: true, slug: true, status: true, trialEndsAt: true },
+          },
+        },
+        take: 2,
+      });
+
+      if (matches.length > 1) {
+        return NextResponse.json(
+          {
+            error:
+              "Multiple schools have this Student ID. Enter your School Code (slug or EIIN) or sign in via your school portal.",
+            requiresSchoolSlug: true,
+          },
+          { status: 409 },
+        );
+      }
+      student = matches[0] ?? null;
+    }
 
     if (!student || student.deletedAt) {
       return NextResponse.json(
@@ -54,7 +94,11 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    // Check lockout
+    const access = isSchoolAccessible(student.school);
+    if (!access.ok) {
+      return NextResponse.json({ error: access.reason }, { status: 403 });
+    }
+
     if (student.lockedUntil && student.lockedUntil > new Date()) {
       const remainingMs = student.lockedUntil.getTime() - Date.now();
       const remainingMin = Math.ceil(remainingMs / 60000);
@@ -67,7 +111,6 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    // Verify password
     const passwordValid = await bcrypt.compare(password, student.passwordHash);
     if (!passwordValid) {
       const newAttempts = student.failedLoginAttempts + 1;
@@ -94,27 +137,27 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ error: msg }, { status: 401 });
     }
 
-    // Successful login — reset failed attempts
     await prisma.student.update({
       where: { id: student.id },
       data: { failedLoginAttempts: 0, lockedUntil: null },
     });
 
-    // If mustChangePassword, return a flag instead of a session
     if (student.mustChangePassword) {
       return NextResponse.json({
         success: true,
         mustChangePassword: true,
         studentId: student.id,
         studentIdNumber: student.studentIdNumber,
+        schoolId: student.schoolId,
       });
     }
 
-    // Create session
     const session: SessionPayload = {
       userId: student.id,
       role: "STUDENT",
       authType: "student",
+      schoolId: student.schoolId,
+      schoolSlug: student.school.slug,
     };
     await createSessionCookie(session);
 

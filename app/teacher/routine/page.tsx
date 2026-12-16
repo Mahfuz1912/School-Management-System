@@ -4,6 +4,7 @@ import { useState, useEffect } from "react";
 import { toast } from "sonner";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
+import { formatRoutineTime } from "@/lib/utils";
 
 interface RoutinePeriod {
   id: string;
@@ -20,33 +21,23 @@ interface DaySchedule {
   periods: RoutinePeriod[];
 }
 
-function formatTime(timeStr: string) {
-  // Handle PostgreSQL time format (HH:MM:SS)
-  const parts = timeStr.split(":");
-  const h = parseInt(parts[0], 10);
-  const m = parts[1] ?? "00";
-  const period = h >= 12 ? "PM" : "AM";
-  const hour12 = h % 12 || 12;
-  return `${hour12}:${m} ${period}`;
-}
-
 export default function RoutinePage() {
   const [schedule, setSchedule] = useState<DaySchedule[]>([]);
   const [loading, setLoading] = useState(true);
 
   useEffect(() => {
     let cancelled = false;
-    async function init() {
-      const res = await fetch("/api/teacher/routine");
-      if (!res.ok || cancelled) {
-        toast.error("Failed to load routine");
-        return;
-      }
-      const data: DaySchedule[] = await res.json();
-      setSchedule(data);
-      setLoading(false);
-    }
-    init();
+    fetch("/api/teacher/routine")
+      .then((res) => (res.ok ? res.json() : Promise.reject(new Error())))
+      .then((data: DaySchedule[]) => {
+        if (!cancelled) setSchedule(data);
+      })
+      .catch(() => {
+        if (!cancelled) toast.error("Failed to load routine");
+      })
+      .finally(() => {
+        if (!cancelled) setLoading(false);
+      });
     return () => {
       cancelled = true;
     };
@@ -111,7 +102,8 @@ export default function RoutinePage() {
                           </p>
                         </div>
                         <span className="text-muted-foreground text-xs whitespace-nowrap">
-                          {formatTime(p.startTime)} – {formatTime(p.endTime)}
+                          {formatRoutineTime(p.startTime)} –{" "}
+                          {formatRoutineTime(p.endTime)}
                         </span>
                       </div>
                     ))}

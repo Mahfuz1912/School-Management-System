@@ -95,8 +95,11 @@ export default function StudentNoticesPage() {
                   </div>
                 </div>
               </CardHeader>
-              <CardContent>
+              <CardContent className="space-y-2">
                 <p className="text-sm whitespace-pre-wrap">{notice.body}</p>
+                <p className="text-muted-foreground text-xs">
+                  Posted by {notice.postedBy}
+                </p>
               </CardContent>
             </Card>
           ))}

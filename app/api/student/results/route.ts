@@ -1,6 +1,10 @@
 import { NextResponse } from "next/server";
 import { prisma } from "@/lib/db";
 import { getSession } from "@/lib/auth";
+import {
+  selectPreferredGradeSystem,
+  summarizeExamSubjects,
+} from "@/lib/grading";
 
 export async function GET() {
   const session = await getSession();
@@ -21,11 +25,22 @@ export async function GET() {
       return NextResponse.json({ error: "Student not found" }, { status: 404 });
     }
 
-    const examMarks = await prisma.examMark.findMany({
-      where: { studentId: student.id },
-      include: { subject: true, exam: true },
-      orderBy: { exam: { date: "desc" } },
-    });
+    const [examMarks, gradeSystems] = await Promise.all([
+      prisma.examMark.findMany({
+        where: {
+          studentId: student.id,
+          exam: { isPublished: true },
+        },
+        include: { subject: true, exam: true },
+        orderBy: { exam: { date: "desc" } },
+      }),
+      prisma.gradeSystem.findMany({
+        where: { schoolId: student.schoolId },
+        include: { rules: { orderBy: { minMarks: "desc" } } },
+      }),
+    ]);
+
+    const activeGradeSystem = selectPreferredGradeSystem(gradeSystems);
 
     // Group by exam
     const examMap = new Map<
@@ -38,11 +53,7 @@ export async function GET() {
           subjectName: string;
           marksObtained: number;
           totalMarks: number;
-          percentage: number;
         }[];
-        totalObtained: number;
-        totalPossible: number;
-        overallPercentage: number;
       }
     >();
 
@@ -52,32 +63,24 @@ export async function GET() {
         examName: mark.exam.name,
         examDate: mark.exam.date,
         subjects: [],
-        totalObtained: 0,
-        totalPossible: 0,
-        overallPercentage: 0,
       };
-      const pct =
-        mark.totalMarks > 0
-          ? Math.round((mark.marksObtained / mark.totalMarks) * 10000) / 100
-          : 0;
       existing.subjects.push({
         subjectName: mark.subject.name,
         marksObtained: mark.marksObtained,
         totalMarks: mark.totalMarks,
-        percentage: pct,
       });
-      existing.totalObtained += mark.marksObtained;
-      existing.totalPossible += mark.totalMarks;
       examMap.set(mark.examId, existing);
     }
 
-    const exams = Array.from(examMap.values()).map((e) => ({
-      ...e,
-      overallPercentage:
-        e.totalPossible > 0
-          ? Math.round((e.totalObtained / e.totalPossible) * 10000) / 100
-          : 0,
-    }));
+    const exams = Array.from(examMap.values()).map((e) => {
+      const summary = summarizeExamSubjects(e.subjects, activeGradeSystem);
+      return {
+        examId: e.examId,
+        examName: e.examName,
+        examDate: e.examDate,
+        ...summary,
+      };
+    });
 
     return NextResponse.json({
       student: {

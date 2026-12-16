@@ -1,30 +1,34 @@
 import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/db";
 import { getSession } from "@/lib/auth";
+import { z } from "zod";
+
+const approveSchema = z.object({
+  status: z.enum(["APPROVED", "REJECTED"]),
+});
 
 export async function POST(
   request: NextRequest,
   { params }: { params: Promise<{ id: string }> },
 ) {
   const session = await getSession();
-  if (session?.role !== "HEADTEACHER") {
+  if (session?.role !== "HEADTEACHER" || !session.schoolId) {
     return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
   }
 
   try {
     const { id } = await params;
-    const body = await request.json();
-    const { status } = body as { status: "APPROVED" | "REJECTED" };
-
-    if (status !== "APPROVED" && status !== "REJECTED") {
+    const parsed = approveSchema.safeParse(await request.json());
+    if (!parsed.success) {
       return NextResponse.json(
         { error: "Status must be APPROVED or REJECTED" },
         { status: 400 },
       );
     }
+    const { status } = parsed.data;
 
-    const application = await prisma.leaveApplication.findUnique({
-      where: { id },
+    const application = await prisma.leaveApplication.findFirst({
+      where: { id, schoolId: session.schoolId },
     });
 
     if (!application) {

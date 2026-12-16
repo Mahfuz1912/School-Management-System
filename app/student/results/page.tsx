@@ -11,7 +11,8 @@ import {
   TableHeader,
   TableRow,
 } from "@/components/ui/table";
-import { BarChart3, TrendingUp, TrendingDown } from "lucide-react";
+import { BarChart3, TrendingUp, TrendingDown, Printer } from "lucide-react";
+import { Button } from "@/components/ui/button";
 
 interface StudentInfo {
   fullName: string;
@@ -25,6 +26,8 @@ interface SubjectMark {
   marksObtained: number;
   totalMarks: number;
   percentage: number;
+  grade?: string;
+  gpaPoints?: number | null;
 }
 
 interface ExamData {
@@ -35,6 +38,10 @@ interface ExamData {
   totalObtained: number;
   totalPossible: number;
   overallPercentage: number;
+  overallGrade?: string;
+  overallGpa?: number | null;
+  passed?: boolean;
+  gradeSystemType?: string;
 }
 
 interface ResultsData {
@@ -42,21 +49,11 @@ interface ResultsData {
   exams: ExamData[];
 }
 
-function getGrade(pct: number): string {
-  if (pct >= 90) return "A+";
-  if (pct >= 80) return "A";
-  if (pct >= 70) return "B+";
-  if (pct >= 60) return "B";
-  if (pct >= 50) return "C+";
-  if (pct >= 40) return "C";
-  if (pct >= 33) return "D";
-  return "F";
-}
-
-function getGradeColor(pct: number): string {
+function getGradeColor(grade: string | undefined, pct: number): string {
+  if (grade === "F") return "bg-red-100 text-red-800 dark:bg-red-900 dark:text-red-200";
   if (pct >= 80) return "bg-emerald-100 text-emerald-800 dark:bg-emerald-900 dark:text-emerald-200";
   if (pct >= 60) return "bg-blue-100 text-blue-800 dark:bg-blue-900 dark:text-blue-200";
-  if (pct >= 40) return "bg-yellow-100 text-yellow-800 dark:bg-yellow-900 dark:text-yellow-200";
+  if (pct >= 33) return "bg-yellow-100 text-yellow-800 dark:bg-yellow-900 dark:text-yellow-200";
   return "bg-red-100 text-red-800 dark:bg-red-900 dark:text-red-200";
 }
 
@@ -97,12 +94,25 @@ export default function StudentResultsPage() {
 
   return (
     <div className="space-y-6">
-      <div className="flex items-center gap-3">
-        <BarChart3 className="size-5" />
-        <h1 className="text-2xl font-bold">My Results</h1>
+      <div className="flex items-center justify-between">
+        <div className="flex items-center gap-3">
+          <BarChart3 className="size-5" />
+          <h1 className="text-2xl font-bold">My Results</h1>
+        </div>
+        {data.exams.length > 0 && (
+          <Button
+            variant="outline"
+            size="sm"
+            className="print:hidden"
+            onClick={() => window.print()}
+          >
+            <Printer className="mr-1 size-4" />
+            Print Report Card
+          </Button>
+        )}
       </div>
 
-      <div className="grid grid-cols-3 gap-4">
+      <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
         <Card>
           <CardContent className="pt-4">
             <p className="text-muted-foreground text-xs">Name</p>
@@ -148,9 +158,17 @@ export default function StudentResultsPage() {
                         year: "numeric",
                       })}
                     </Badge>
-                    <Badge className={getGradeColor(exam.overallPercentage)}>
-                      {getGrade(exam.overallPercentage)} —{" "}
-                      {exam.overallPercentage}%
+                    <Badge
+                      className={getGradeColor(
+                        exam.overallGrade,
+                        exam.overallPercentage,
+                      )}
+                    >
+                      {exam.overallGrade ?? "—"}
+                      {exam.overallGpa !== null && exam.overallGpa !== undefined
+                        ? ` (${exam.gradeSystemType ?? "GPA"}: ${exam.overallGpa.toFixed(2)})`
+                        : ""}{" "}
+                      — {exam.overallPercentage}%
                     </Badge>
                   </div>
                 </div>
@@ -187,9 +205,9 @@ export default function StudentResultsPage() {
                         <TableCell className="text-right">
                           <Badge
                             variant="secondary"
-                            className={getGradeColor(sub.percentage)}
+                            className={getGradeColor(sub.grade, sub.percentage)}
                           >
-                            {getGrade(sub.percentage)}
+                            {sub.grade ?? "—"}
                           </Badge>
                         </TableCell>
                       </TableRow>
@@ -204,9 +222,12 @@ export default function StudentResultsPage() {
                       </TableCell>
                       <TableCell className="text-right">
                         <Badge
-                          className={getGradeColor(exam.overallPercentage)}
+                          className={getGradeColor(
+                            exam.overallGrade,
+                            exam.overallPercentage,
+                          )}
                         >
-                          {getGrade(exam.overallPercentage)}
+                          {exam.overallGrade ?? "—"}
                         </Badge>
                       </TableCell>
                     </TableRow>

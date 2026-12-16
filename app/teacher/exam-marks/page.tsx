@@ -57,6 +57,7 @@ export default function ExamMarksPage() {
   const [selectedSubjectId, setSelectedSubjectId] = useState("");
   const [selectedSectionId, setSelectedSectionId] = useState("");
   const [students, setStudents] = useState<StudentRow[]>([]);
+  const [bulkTotalMarks, setBulkTotalMarks] = useState("100");
   const [fetching, setFetching] = useState(false);
   const [saving, setSaving] = useState(false);
 
@@ -143,6 +144,15 @@ export default function ExamMarksPage() {
     );
   };
 
+  const applyBulkTotalMarks = () => {
+    const val = parseFloat(bulkTotalMarks);
+    if (Number.isNaN(val) || val < 1) {
+      toast.error("Enter a valid total marks value");
+      return;
+    }
+    setStudents((prev) => prev.map((s) => ({ ...s, totalMarks: val })));
+  };
+
   const handleSubmit = async () => {
     const entries = students.map((s) => ({
       studentId: s.studentId,
@@ -179,6 +189,7 @@ export default function ExamMarksPage() {
         throw new Error(err.error);
       }
       toast.success(`Marks saved for ${entries.length} students`);
+      await handleLoad();
     } catch (e) {
       toast.error(e instanceof Error ? e.message : "Failed to save");
     } finally {
@@ -282,14 +293,32 @@ export default function ExamMarksPage() {
 
       {students.length > 0 && (
         <Card>
-          <CardHeader className="flex flex-row items-center justify-between">
+          <CardHeader className="flex flex-row flex-wrap items-center justify-between gap-3">
             <CardTitle className="flex items-center gap-3">
               <span>Marks — {selectedExam?.name}</span>
               {selectedExam?.examType && (
                 <Badge variant="secondary">{selectedExam.examType}</Badge>
               )}
             </CardTitle>
-            <div className="flex items-center gap-3">
+            <div className="flex flex-wrap items-center gap-2">
+              <div className="flex items-center gap-1">
+                <Input
+                  type="number"
+                  min={1}
+                  value={bulkTotalMarks}
+                  onChange={(e) => setBulkTotalMarks(e.target.value)}
+                  className="h-8 w-20"
+                  title="Total marks"
+                />
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  onClick={applyBulkTotalMarks}
+                >
+                  Apply Full Marks
+                </Button>
+              </div>
               <Badge variant="outline">
                 {savedCount}/{totalStudents} saved
               </Badge>

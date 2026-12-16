@@ -68,6 +68,7 @@ export default function TeachersPage() {
 
   const [deleteAllDialogOpen, setDeleteAllDialogOpen] = useState(false);
   const [deleteAllLoading, setDeleteAllLoading] = useState(false);
+  const [refreshKey, setRefreshKey] = useState(0);
 
   const [addName, setAddName] = useState("");
   const [addPhone, setAddPhone] = useState("");
@@ -104,7 +105,7 @@ export default function TeachersPage() {
     return () => {
       cancelled = true;
     };
-  }, [page, search, filterRole]);
+  }, [page, search, filterRole, refreshKey]);
 
   const handleAdd = async () => {
     if (!addName.trim() || !addPhone.trim() || !addEmail.trim()) {
@@ -134,6 +135,7 @@ export default function TeachersPage() {
       setAddEmail("");
       setAddRole("TEACHER");
       setPage(1);
+      setRefreshKey((k) => k + 1);
     } catch (e) {
       toast.error(e instanceof Error ? e.message : "Failed to add staff");
     } finally {
@@ -176,6 +178,7 @@ export default function TeachersPage() {
       setEditDialogOpen(false);
       setEditTarget(null);
       setPage(1);
+      setRefreshKey((k) => k + 1);
     } catch (e) {
       toast.error(e instanceof Error ? e.message : "Failed to update staff");
     } finally {
@@ -190,13 +193,17 @@ export default function TeachersPage() {
       const res = await fetch(`/api/admin/teachers/${deleteTarget.id}`, {
         method: "DELETE",
       });
-      if (!res.ok) throw new Error();
+      if (!res.ok) {
+        const err = await res.json().catch(() => ({}));
+        throw new Error(err.error || "Failed to remove staff");
+      }
       toast.success("Staff removed");
       setDeleteDialogOpen(false);
       setDeleteTarget(null);
       setPage(1);
-    } catch {
-      toast.error("Failed to remove staff");
+      setRefreshKey((k) => k + 1);
+    } catch (e) {
+      toast.error(e instanceof Error ? e.message : "Failed to remove staff");
     } finally {
       setSaving(false);
     }
@@ -211,6 +218,7 @@ export default function TeachersPage() {
       toast.success(`Deleted ${data.deleted} staff members`);
       setDeleteAllDialogOpen(false);
       setPage(1);
+      setRefreshKey((k) => k + 1);
     } catch {
       toast.error("Failed to delete staff");
     } finally {

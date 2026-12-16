@@ -1,12 +1,14 @@
 import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/db";
 import { getSession } from "@/lib/auth";
+import { resolveGrade, selectPreferredGradeSystem } from "@/lib/grading";
 
 export async function GET(request: NextRequest) {
   const session = await getSession();
-  if (session?.role !== "HEADTEACHER") {
+  if (session?.role !== "HEADTEACHER" || !session.schoolId) {
     return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
   }
+  const schoolId = session.schoolId;
 
   try {
     const { searchParams } = new URL(request.url);
@@ -19,22 +21,29 @@ export async function GET(request: NextRequest) {
       Math.max(1, parseInt(searchParams.get("limit") ?? "20", 10)),
     );
 
-    // Get all classes, sections, and exams for the filter dropdowns
-    const [allClasses, allSections, allExams] = await Promise.all([
+    // Get all classes, sections, exams, and grade systems
+    const [allClasses, allSections, allExams, gradeSystems] = await Promise.all([
       prisma.class.findMany({
-        where: { deletedAt: null },
+        where: { schoolId, deletedAt: null },
         orderBy: { name: "asc" },
       }),
       prisma.section.findMany({
-        where: { deletedAt: null },
+        where: { schoolId, deletedAt: null },
         include: { class: { select: { id: true, name: true } } },
         orderBy: { name: "asc" },
       }),
       prisma.exam.findMany({
+        where: { schoolId },
         include: { class: { select: { id: true, name: true } } },
         orderBy: { date: "desc" },
       }),
+      prisma.gradeSystem.findMany({
+        where: { schoolId },
+        include: { rules: { orderBy: { minMarks: "desc" } } },
+      }),
     ]);
+
+    const activeGradeSystem = selectPreferredGradeSystem(gradeSystems);
 
     if (!classId || !sectionId) {
       return NextResponse.json({
@@ -44,6 +53,7 @@ export async function GET(request: NextRequest) {
           id: e.id,
           name: e.name,
           date: e.date,
+          classId: e.classId,
           className: e.class.name,
         })),
         students: [],
@@ -55,6 +65,7 @@ export async function GET(request: NextRequest) {
 
     // Build the where clause for students
     const studentWhere = {
+      schoolId,
       classId,
       sectionId,
       deletedAt: null as null,
@@ -108,6 +119,15 @@ export async function GET(request: NextRequest) {
         0,
       );
 
+      const percentage =
+        totalPossible > 0
+          ? Math.round((totalObtained / totalPossible) * 10000) / 100
+          : 0;
+      const grade =
+        totalPossible > 0
+          ? resolveGrade(percentage, activeGradeSystem.rules).letter
+          : "—";
+
       return {
         id: student.id,
         studentIdNumber: student.studentIdNumber,
@@ -115,10 +135,8 @@ export async function GET(request: NextRequest) {
         subjects,
         totalObtained,
         totalPossible,
-        percentage:
-          totalPossible > 0
-            ? Math.round((totalObtained / totalPossible) * 10000) / 100
-            : 0,
+        percentage,
+        grade,
       };
     });
 
@@ -129,6 +147,7 @@ export async function GET(request: NextRequest) {
         id: e.id,
         name: e.name,
         date: e.date,
+        classId: e.classId,
         className: e.class.name,
       })),
       students: studentResults,

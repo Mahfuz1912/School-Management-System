@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
-import { prisma } from "@/lib/db";
+import { hardDeleteStudentsByIds, prisma } from "@/lib/db";
 import { getSession } from "@/lib/auth";
 
 export async function DELETE(
@@ -7,7 +7,7 @@ export async function DELETE(
   { params }: { params: Promise<{ id: string }> },
 ) {
   const session = await getSession();
-  if (session?.role !== "ADMIN") {
+  if (session?.role !== "ADMIN" || !session.schoolId) {
     return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
   }
 
@@ -15,14 +15,15 @@ export async function DELETE(
     const { id } = await params;
 
     const student = await prisma.student.findFirst({
-      where: { id, deletedAt: null },
+      where: { id, schoolId: session.schoolId, deletedAt: null },
+      select: { id: true },
     });
 
     if (!student) {
       return NextResponse.json({ error: "Student not found" }, { status: 404 });
     }
 
-    await prisma.student.delete({ where: { id } });
+    await hardDeleteStudentsByIds([id]);
 
     return NextResponse.json({ success: true });
   } catch (error) {

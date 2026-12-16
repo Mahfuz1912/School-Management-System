@@ -30,6 +30,7 @@ import { toast } from "sonner";
 
 interface Teacher {
   id: string;
+  fullName?: string | null;
   googleEmail: string | null;
   role: string;
 }
@@ -66,6 +67,9 @@ function statusColor(status: string) {
 
 export default function LeaveManagementPage() {
   const [data, setData] = useState<LeaveResponse | null>(null);
+  const [statusFilter, setStatusFilter] = useState<
+    "ALL" | "PENDING" | "APPROVED" | "REJECTED"
+  >("ALL");
   const [dialogOpen, setDialogOpen] = useState(false);
   const [selectedApp, setSelectedApp] = useState<LeaveApplication | null>(null);
   const [action, setAction] = useState<"APPROVED" | "REJECTED">("APPROVED");
@@ -123,6 +127,10 @@ export default function LeaveManagementPage() {
   };
 
   const applications = data?.applications ?? [];
+  const filteredApplications =
+    statusFilter === "ALL"
+      ? applications
+      : applications.filter((a) => a.status === statusFilter);
   const leaveDays = data?.teacherLeaveDays ?? {};
 
   const teachers = applications.reduce<Record<string, Teacher>>((acc, app) => {
@@ -131,7 +139,7 @@ export default function LeaveManagementPage() {
   }, {});
 
   return (
-    <div className="space-y-6 p-6">
+    <div className="space-y-6">
       <h1 className="text-2xl font-bold">Leave Management</h1>
 
       <Card>
@@ -145,7 +153,7 @@ export default function LeaveManagementPage() {
           <Table>
             <TableHeader>
               <TableRow>
-                <TableHead>Email</TableHead>
+                <TableHead>Teacher</TableHead>
                 <TableHead>Role</TableHead>
                 <TableHead>Days Taken</TableHead>
               </TableRow>
@@ -153,7 +161,16 @@ export default function LeaveManagementPage() {
             <TableBody>
               {Object.values(teachers).map((t) => (
                 <TableRow key={t.id}>
-                  <TableCell>{t.googleEmail ?? "—"}</TableCell>
+                  <TableCell>
+                    <p className="font-medium">
+                      {t.fullName || t.googleEmail || "—"}
+                    </p>
+                    {t.fullName && t.googleEmail && (
+                      <p className="text-muted-foreground text-xs">
+                        {t.googleEmail}
+                      </p>
+                    )}
+                  </TableCell>
                   <TableCell>
                     <Badge variant="outline">{t.role}</Badge>
                   </TableCell>
@@ -176,9 +193,23 @@ export default function LeaveManagementPage() {
       </Card>
 
       <Card>
-        <CardHeader>
-          <CardTitle>Leave Applications</CardTitle>
-          <CardDescription>Review and manage leave requests</CardDescription>
+        <CardHeader className="flex flex-row flex-wrap items-center justify-between gap-3">
+          <div>
+            <CardTitle>Leave Applications</CardTitle>
+            <CardDescription>Review and manage leave requests</CardDescription>
+          </div>
+          <div className="flex flex-wrap gap-1">
+            {(["ALL", "PENDING", "APPROVED", "REJECTED"] as const).map((st) => (
+              <Button
+                key={st}
+                size="sm"
+                variant={statusFilter === st ? "default" : "outline"}
+                onClick={() => setStatusFilter(st)}
+              >
+                {st}
+              </Button>
+            ))}
+          </div>
         </CardHeader>
         <CardContent>
           <Table>
@@ -193,9 +224,11 @@ export default function LeaveManagementPage() {
               </TableRow>
             </TableHeader>
             <TableBody>
-              {applications.map((app) => (
+              {filteredApplications.map((app) => (
                 <TableRow key={app.id}>
-                  <TableCell>{app.teacher.googleEmail ?? "—"}</TableCell>
+                  <TableCell>
+                    {app.teacher.fullName || app.teacher.googleEmail || "—"}
+                  </TableCell>
                   <TableCell>{formatDate(app.startDate)}</TableCell>
                   <TableCell>{formatDate(app.endDate)}</TableCell>
                   <TableCell
@@ -235,7 +268,7 @@ export default function LeaveManagementPage() {
                   </TableCell>
                 </TableRow>
               ))}
-              {applications.length === 0 && (
+              {filteredApplications.length === 0 && (
                 <TableRow>
                   <TableCell
                     colSpan={6}

@@ -21,15 +21,20 @@ export async function GET(request: NextRequest) {
       return NextResponse.json({ error: "Student not found" }, { status: 404 });
     }
 
-    // Default: current month
+    // Default: current UTC month; support month=YYYY-MM or year/month query params
     const now = new Date();
-    const targetYear = year ? parseInt(year, 10) : now.getFullYear();
-    const targetMonth = month
-      ? parseInt(month.split("-")[1] ?? "0", 10) - 1
-      : now.getMonth();
+    const [monthYearStr, monthNumStr] = month ? month.split("-") : [];
+    const targetYear = year
+      ? parseInt(year, 10)
+      : monthYearStr
+        ? parseInt(monthYearStr, 10)
+        : now.getUTCFullYear();
+    const targetMonth = monthNumStr
+      ? parseInt(monthNumStr, 10) - 1
+      : now.getUTCMonth();
 
-    const startDate = new Date(targetYear, targetMonth, 1);
-    const endDate = new Date(targetYear, targetMonth + 1, 0);
+    const startDate = new Date(Date.UTC(targetYear, targetMonth, 1));
+    const endDate = new Date(Date.UTC(targetYear, targetMonth + 1, 0));
 
     const records = await prisma.attendance.findMany({
       where: {
@@ -45,15 +50,19 @@ export async function GET(request: NextRequest) {
     const late = records.filter((r) => r.status === "LATE").length;
     const total = records.length;
 
-    // Get total school days in the month (days with at least one attendance record across all students)
-    const allRecords = await prisma.attendance.findMany({
+    // Total school days in the month for the student's class/section
+    const classAttendanceDays = await prisma.attendance.groupBy({
+      by: ["date"],
       where: {
+        schoolId: student.schoolId,
         date: { gte: startDate, lte: endDate },
+        student: {
+          classId: student.classId,
+          sectionId: student.sectionId,
+        },
       },
-      select: { date: true },
     });
-    const uniqueDays = new Set(allRecords.map((r) => r.date.toISOString().split("T")[0]));
-    const totalSchoolDays = uniqueDays.size;
+    const totalSchoolDays = classAttendanceDays.length;
 
     return NextResponse.json({
       month: `${targetYear}-${String(targetMonth + 1).padStart(2, "0")}`,

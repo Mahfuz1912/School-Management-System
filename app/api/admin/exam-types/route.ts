@@ -4,12 +4,13 @@ import { getSession } from "@/lib/auth";
 
 export async function GET() {
   const session = await getSession();
-  if (session?.role !== "ADMIN") {
+  if (session?.role !== "ADMIN" || !session.schoolId) {
     return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
   }
 
   try {
     const types = await prisma.examType.findMany({
+      where: { schoolId: session.schoolId },
       orderBy: { name: "asc" },
       include: { _count: { select: { exams: true } } },
     });
@@ -25,9 +26,10 @@ export async function GET() {
 
 export async function POST(request: NextRequest) {
   const session = await getSession();
-  if (session?.role !== "ADMIN") {
+  if (session?.role !== "ADMIN" || !session.schoolId) {
     return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
   }
+  const schoolId = session.schoolId;
 
   try {
     const body = await request.json();
@@ -38,7 +40,7 @@ export async function POST(request: NextRequest) {
     }
 
     const existing = await prisma.examType.findFirst({
-      where: { name: name.trim() },
+      where: { schoolId, name: name.trim() },
     });
     if (existing) {
       return NextResponse.json(
@@ -48,7 +50,7 @@ export async function POST(request: NextRequest) {
     }
 
     const created = await prisma.examType.create({
-      data: { name: name.trim() },
+      data: { schoolId, name: name.trim() },
     });
     return NextResponse.json(created, { status: 201 });
   } catch (error) {
@@ -62,9 +64,10 @@ export async function POST(request: NextRequest) {
 
 export async function PUT(request: NextRequest) {
   const session = await getSession();
-  if (session?.role !== "ADMIN") {
+  if (session?.role !== "ADMIN" || !session.schoolId) {
     return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
   }
+  const schoolId = session.schoolId;
 
   try {
     const body = await request.json();
@@ -77,16 +80,25 @@ export async function PUT(request: NextRequest) {
       );
     }
 
-    const existing = await prisma.examType.findUnique({ where: { id } });
+    const existing = await prisma.examType.findFirst({
+      where: { id, schoolId },
+      include: { _count: { select: { exams: true } } },
+    });
     if (!existing) {
       return NextResponse.json(
         { error: "Exam type not found" },
         { status: 404 },
       );
     }
+    if (existing._count.exams > 0) {
+      return NextResponse.json(
+        { error: "Cannot edit exam type used by existing exams" },
+        { status: 400 },
+      );
+    }
 
     const duplicate = await prisma.examType.findFirst({
-      where: { name: name.trim(), id: { not: id } },
+      where: { schoolId, name: name.trim(), id: { not: id } },
     });
     if (duplicate) {
       return NextResponse.json(
@@ -111,7 +123,7 @@ export async function PUT(request: NextRequest) {
 
 export async function DELETE(request: NextRequest) {
   const session = await getSession();
-  if (session?.role !== "ADMIN") {
+  if (session?.role !== "ADMIN" || !session.schoolId) {
     return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
   }
 
@@ -123,11 +135,20 @@ export async function DELETE(request: NextRequest) {
       return NextResponse.json({ error: "ID is required" }, { status: 400 });
     }
 
-    const existing = await prisma.examType.findUnique({ where: { id } });
+    const existing = await prisma.examType.findFirst({
+      where: { id, schoolId: session.schoolId },
+      include: { _count: { select: { exams: true } } },
+    });
     if (!existing) {
       return NextResponse.json(
         { error: "Exam type not found" },
         { status: 404 },
+      );
+    }
+    if (existing._count.exams > 0) {
+      return NextResponse.json(
+        { error: "Cannot delete exam type used by existing exams" },
+        { status: 400 },
       );
     }
 

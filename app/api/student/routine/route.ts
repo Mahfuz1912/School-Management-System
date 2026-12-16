@@ -1,16 +1,15 @@
 import { NextResponse } from "next/server";
 import { prisma } from "@/lib/db";
 import { getSession } from "@/lib/auth";
+import { requireActiveStudentSession } from "@/lib/tenant";
 
 export async function GET() {
-  const session = await getSession();
-  if (session?.role !== "STUDENT") {
-    return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
-  }
+  const auth = await requireActiveStudentSession(await getSession());
+  if (!auth.ok) return auth.response;
 
   try {
     const student = await prisma.student.findFirst({
-      where: { id: session.userId, deletedAt: null },
+      where: { id: auth.session.userId, schoolId: auth.schoolId, deletedAt: null },
     });
 
     if (!student) {
@@ -18,8 +17,15 @@ export async function GET() {
     }
 
     const routines = await prisma.classRoutine.findMany({
-      where: { classId: student.classId, sectionId: student.sectionId },
-      include: { subject: true, teacher: { select: { googleEmail: true } } },
+      where: {
+        schoolId: auth.schoolId,
+        classId: student.classId,
+        sectionId: student.sectionId,
+      },
+      include: {
+        subject: true,
+        teacher: { select: { fullName: true, googleEmail: true } },
+      },
       orderBy: [{ dayOfWeek: "asc" }, { startTime: "asc" }],
     });
 
@@ -43,7 +49,7 @@ export async function GET() {
           startTime: r.startTime,
           endTime: r.endTime,
           subject: r.subject.name,
-          teacher: r.teacher.googleEmail ?? "—",
+          teacher: r.teacher.fullName || r.teacher.googleEmail || "—",
         })),
     }));
 

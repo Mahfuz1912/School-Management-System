@@ -5,29 +5,41 @@ import {
   getDashboardPath,
   type SessionPayload,
 } from "@/lib/auth";
+import { verifySupabaseBearerToken } from "@/lib/supabaseClient";
+import { isSchoolAccessible, sanitizeSlug } from "@/lib/tenant";
+import { checkRateLimitDistributed, getClientIp } from "@/lib/utils";
 import { z } from "zod";
 
 // ──────────────────────────────────────────────────────────────
 // POST /api/auth/admin/register
 //
-// Admin first-time registration or returning login via Google + EIIN:
-//
-//   1. First time: email not in User + EIIN not in School →
-//      create School + Admin user (pair email + EIIN).
-//   2. Returning: email exists as ADMIN + EIIN matches the
-//      School record → login.
-//   3. Block: email already registered with a DIFFERENT EIIN → reject.
-//   4. Block: EIIN already paired to a DIFFERENT email → reject.
+// Admin first-time registration or returning login via Google + EIIN.
+// Verifies the Supabase access token server-side before trusting email/id.
 // ──────────────────────────────────────────────────────────────
 
 const bodySchema = z.object({
-  email: z.string().email(),
-  supabaseAuthId: z.string().min(1),
-  eiin: z.string().min(1, "EIIN is required"),
+  eiin: z.string().trim().min(1, "EIIN is required"),
 });
 
 export async function POST(req: NextRequest) {
   try {
+    const ip = getClientIp(req);
+    if (!(await checkRateLimitDistributed(`admin-register:${ip}`, 15, 10 * 60 * 1000))) {
+      return NextResponse.json(
+        { error: "Too many requests. Please try again shortly." },
+        { status: 429 },
+      );
+    }
+
+    const { user: verifiedUser, error: authError } =
+      await verifySupabaseBearerToken(req);
+    if (authError || !verifiedUser?.email) {
+      return NextResponse.json(
+        { error: authError ?? "Unauthorized" },
+        { status: 401 },
+      );
+    }
+
     const body = await req.json();
     const parsed = bodySchema.safeParse(body);
     if (!parsed.success) {
@@ -37,32 +49,50 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    const { email, supabaseAuthId, eiin } = parsed.data;
+    const email = verifiedUser.email;
+    const supabaseAuthId = verifiedUser.id;
+    const { eiin } = parsed.data;
 
-    // Look up existing school by EIIN
     const existingSchool = await prisma.school.findUnique({
       where: { eiin },
     });
 
-    // Look up existing user by email
-    const existingUser = await prisma.user.findUnique({
-      where: { googleEmail: email },
+    const existingUser = await prisma.user.findFirst({
+      where: { googleEmail: { equals: email, mode: "insensitive" } },
+      include: {
+        school: {
+          select: { id: true, slug: true, status: true, trialEndsAt: true },
+        },
+      },
     });
 
     // ── Returning admin: email is ADMIN + school with this EIIN exists ──
     if (existingUser && existingUser.role === "ADMIN" && !existingUser.deletedAt) {
-      // This email is already registered — EIIN must match the school
-      if (!existingSchool) {
+      if (!existingSchool || existingUser.schoolId !== existingSchool.id) {
         return NextResponse.json(
           {
             error:
-              "No school is registered with this EIIN. Please contact support.",
+              "This EIIN does not match the school linked to your Admin account.",
           },
           { status: 409 },
         );
       }
 
-      // Update supabaseAuthId if needed
+      const access = isSchoolAccessible(existingSchool);
+      if (!access.ok) {
+        return NextResponse.json({ error: access.reason }, { status: 403 });
+      }
+
+      if (
+        existingUser.supabaseAuthId &&
+        existingUser.supabaseAuthId !== supabaseAuthId
+      ) {
+        return NextResponse.json(
+          { error: "Account identity mismatch. Contact support." },
+          { status: 403 },
+        );
+      }
+
       if (!existingUser.supabaseAuthId) {
         await prisma.user.update({
           where: { id: existingUser.id },
@@ -74,6 +104,8 @@ export async function POST(req: NextRequest) {
         userId: existingUser.id,
         role: "ADMIN",
         authType: "staff",
+        schoolId: existingSchool.id,
+        schoolSlug: existingSchool.slug,
       };
       await createSessionCookie(session);
 
@@ -83,7 +115,7 @@ export async function POST(req: NextRequest) {
       });
     }
 
-    // ── Email is registered but NOT as admin (e.g. teacher) ──
+    // ── Email is registered with a different role ──
     if (existingUser && existingUser.role !== "ADMIN") {
       return NextResponse.json(
         {
@@ -94,49 +126,77 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    // ── Email registered as soft-deleted admin — treat as new registration ──
-
-    // ── Check: EIIN already paired to a DIFFERENT email ──
+    // ── Check: EIIN already paired to a DIFFERENT email in that school ──
     if (existingSchool) {
+      const access = isSchoolAccessible(existingSchool);
+      if (!access.ok) {
+        return NextResponse.json({ error: access.reason }, { status: 403 });
+      }
+
       const schoolAdmin = await prisma.user.findFirst({
         where: {
+          schoolId: existingSchool.id,
           role: "ADMIN",
           deletedAt: null,
           googleEmail: { not: null },
-          supabaseAuthId: { not: null },
         },
       });
 
-      // If an admin exists with a different email, block
-      if (schoolAdmin && schoolAdmin.googleEmail !== email) {
+      if (
+        schoolAdmin &&
+        schoolAdmin.googleEmail?.toLowerCase() !== email.toLowerCase()
+      ) {
         return NextResponse.json(
           {
             error:
-              "This EIIN is already paired with another Google account. Contact support if this is an error.",
+              "This EIIN is already paired with another Admin account. Contact support if this is an error.",
           },
           { status: 409 },
         );
       }
     }
 
-    // ── First-time registration: create School + Admin user ──
+    // ── First-time registration: create School (if missing) + Admin user ──
+    const baseSlug = sanitizeSlug(`school-${eiin}`) || `school-${Date.now()}`;
+    const slugTaken = await prisma.school.findUnique({
+      where: { slug: baseSlug },
+      select: { id: true },
+    });
+    const newSlug = slugTaken ? `${baseSlug}-${Date.now().toString(36)}` : baseSlug;
+
     const result = await prisma.$transaction(async (tx) => {
       let school = existingSchool;
       if (!school) {
+        const trialEndsAt = new Date(Date.now() + 14 * 24 * 60 * 60 * 1000);
         school = await tx.school.create({
           data: {
+            slug: newSlug,
             name: "School Name",
             eiin,
             address: "Address pending setup",
+            status: "TRIAL",
+            planTier: "TRIAL",
+            trialEndsAt,
+          },
+        });
+
+        const currentYear = new Date().getUTCFullYear();
+        await tx.studyYear.create({
+          data: {
+            schoolId: school.id,
+            name: String(currentYear),
+            startDate: new Date(Date.UTC(currentYear, 0, 1)),
+            endDate: new Date(Date.UTC(currentYear, 11, 31)),
+            isCurrent: true,
           },
         });
       }
 
-      // If a soft-deleted admin existed with this email, reactivate it
       if (existingUser && existingUser.deletedAt) {
         const user = await tx.user.update({
           where: { id: existingUser.id },
           data: {
+            schoolId: school.id,
             deletedAt: null,
             googleEmail: email,
             supabaseAuthId,
@@ -147,6 +207,7 @@ export async function POST(req: NextRequest) {
 
       const user = await tx.user.create({
         data: {
+          schoolId: school.id,
           role: "ADMIN",
           googleEmail: email,
           supabaseAuthId,
@@ -160,6 +221,8 @@ export async function POST(req: NextRequest) {
       userId: result.user.id,
       role: "ADMIN",
       authType: "staff",
+      schoolId: result.school.id,
+      schoolSlug: result.school.slug,
     };
     await createSessionCookie(session);
 
@@ -170,12 +233,7 @@ export async function POST(req: NextRequest) {
   } catch (error) {
     console.error("Admin register error:", error);
     return NextResponse.json(
-      {
-        error:
-          error instanceof Error
-            ? error.message
-            : "Internal server error",
-      },
+      { error: "Internal server error" },
       { status: 500 },
     );
   }

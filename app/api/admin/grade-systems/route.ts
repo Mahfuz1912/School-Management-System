@@ -4,12 +4,13 @@ import { getSession } from "@/lib/auth";
 
 export async function GET() {
   const session = await getSession();
-  if (session?.role !== "ADMIN") {
+  if (session?.role !== "ADMIN" || !session.schoolId) {
     return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
   }
 
   try {
     const systems = await prisma.gradeSystem.findMany({
+      where: { schoolId: session.schoolId },
       orderBy: { type: "asc" },
       include: { rules: { orderBy: { minMarks: "asc" } } },
     });
@@ -25,9 +26,10 @@ export async function GET() {
 
 export async function POST(request: NextRequest) {
   const session = await getSession();
-  if (session?.role !== "ADMIN") {
+  if (session?.role !== "ADMIN" || !session.schoolId) {
     return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
   }
+  const schoolId = session.schoolId;
 
   try {
     const body = await request.json();
@@ -53,7 +55,7 @@ export async function POST(request: NextRequest) {
     }
 
     const existing = await prisma.gradeSystem.findUnique({
-      where: { type },
+      where: { schoolId_type: { schoolId, type } },
     });
     if (existing) {
       return NextResponse.json(
@@ -71,6 +73,7 @@ export async function POST(request: NextRequest) {
 
     const created = await prisma.gradeSystem.create({
       data: {
+        schoolId,
         type,
         rules: {
           create: rules.map((r) => ({
@@ -96,9 +99,10 @@ export async function POST(request: NextRequest) {
 
 export async function PUT(request: NextRequest) {
   const session = await getSession();
-  if (session?.role !== "ADMIN") {
+  if (session?.role !== "ADMIN" || !session.schoolId) {
     return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
   }
+  const schoolId = session.schoolId;
 
   try {
     const body = await request.json();
@@ -116,7 +120,9 @@ export async function PUT(request: NextRequest) {
       return NextResponse.json({ error: "ID is required" }, { status: 400 });
     }
 
-    const existing = await prisma.gradeSystem.findUnique({ where: { id } });
+    const existing = await prisma.gradeSystem.findFirst({
+      where: { id, schoolId },
+    });
     if (!existing) {
       return NextResponse.json(
         { error: "Grade system not found" },
@@ -160,7 +166,7 @@ export async function PUT(request: NextRequest) {
 
 export async function DELETE(request: NextRequest) {
   const session = await getSession();
-  if (session?.role !== "ADMIN") {
+  if (session?.role !== "ADMIN" || !session.schoolId) {
     return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
   }
 
@@ -172,7 +178,9 @@ export async function DELETE(request: NextRequest) {
       return NextResponse.json({ error: "ID is required" }, { status: 400 });
     }
 
-    const existing = await prisma.gradeSystem.findUnique({ where: { id } });
+    const existing = await prisma.gradeSystem.findFirst({
+      where: { id, schoolId: session.schoolId },
+    });
     if (!existing) {
       return NextResponse.json(
         { error: "Grade system not found" },

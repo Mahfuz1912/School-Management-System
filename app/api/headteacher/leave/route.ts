@@ -4,29 +4,35 @@ import { getSession } from "@/lib/auth";
 
 export async function GET() {
   const session = await getSession();
-  if (session?.role !== "HEADTEACHER") {
+  if (session?.role !== "HEADTEACHER" || !session.schoolId) {
     return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
   }
+  const schoolId = session.schoolId;
 
   try {
     const applications = await prisma.leaveApplication.findMany({
+      where: { schoolId, teacher: { deletedAt: null } },
       include: {
-        teacher: { select: { id: true, googleEmail: true, role: true } },
+        teacher: {
+          select: { id: true, fullName: true, googleEmail: true, role: true },
+        },
       },
       orderBy: { createdAt: "desc" },
     });
 
     // Calculate leave days taken this academic year per teacher
-    // Academic year: April 1 → March 31
+    // Academic year: April 1 → March 31 (UTC)
     const now = new Date();
-    const yearStart =
-      now.getMonth() >= 3
-        ? new Date(now.getFullYear(), 3, 1)
-        : new Date(now.getFullYear() - 1, 3, 1);
-    const yearEnd = new Date(yearStart.getFullYear() + 1, 2, 31);
+    const startYear =
+      now.getUTCMonth() >= 3
+        ? now.getUTCFullYear()
+        : now.getUTCFullYear() - 1;
+    const yearStart = new Date(Date.UTC(startYear, 3, 1));
+    const yearEnd = new Date(Date.UTC(startYear + 1, 2, 31));
 
     const approvedLeaves = await prisma.leaveApplication.findMany({
       where: {
+        schoolId,
         status: "APPROVED",
         startDate: { gte: yearStart },
         endDate: { lte: yearEnd },

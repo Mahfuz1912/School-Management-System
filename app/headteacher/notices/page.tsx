@@ -29,6 +29,7 @@ interface NoticeItem {
   id: string;
   title: string;
   body: string;
+  targetRole?: "ALL" | "STAFF" | "TEACHER" | "STUDENT";
   postedBy: string;
   postedByRole: string;
   createdAt: string;
@@ -51,6 +52,7 @@ export default function HeadteacherNoticesPage() {
   const [deleteTarget, setDeleteTarget] = useState<NoticeItem | null>(null);
   const [title, setTitle] = useState("");
   const [body, setBody] = useState("");
+  const [targetRole, setTargetRole] = useState<"ALL" | "STAFF" | "TEACHER" | "STUDENT">("ALL");
   const [saving, setSaving] = useState(false);
 
   useEffect(() => {
@@ -83,7 +85,7 @@ export default function HeadteacherNoticesPage() {
       const res = await fetch("/api/headteacher/notices", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ title, body }),
+        body: JSON.stringify({ title, body, targetRole }),
       });
       if (!res.ok) {
         const err = await res.json();
@@ -93,6 +95,7 @@ export default function HeadteacherNoticesPage() {
       setCreateOpen(false);
       setTitle("");
       setBody("");
+      setTargetRole("ALL");
       fetchNotices();
     } catch (e) {
       toast.error(e instanceof Error ? e.message : "Failed to create notice");
@@ -144,7 +147,7 @@ export default function HeadteacherNoticesPage() {
     <div className="space-y-6">
       <div className="flex items-center justify-between">
         <h1 className="text-2xl font-bold">Notice Board</h1>
-        <Button onClick={() => { setTitle(""); setBody(""); setCreateOpen(true); }}>
+        <Button onClick={() => { setTitle(""); setBody(""); setTargetRole("ALL"); setCreateOpen(true); }}>
           <Plus className="mr-1 size-4" /> New Notice
         </Button>
       </div>
@@ -161,6 +164,7 @@ export default function HeadteacherNoticesPage() {
             <TableHeader>
               <TableRow>
                 <TableHead>Title</TableHead>
+                <TableHead>Audience</TableHead>
                 <TableHead>Posted By</TableHead>
                 <TableHead>Date</TableHead>
                 <TableHead className="w-20">Actions</TableHead>
@@ -169,7 +173,7 @@ export default function HeadteacherNoticesPage() {
             <TableBody>
               {notices.length === 0 ? (
                 <TableRow>
-                  <TableCell colSpan={4} className="text-muted-foreground text-center">
+                  <TableCell colSpan={5} className="text-muted-foreground text-center">
                     No notices posted yet
                   </TableCell>
                 </TableRow>
@@ -178,6 +182,11 @@ export default function HeadteacherNoticesPage() {
                   <TableRow key={n.id}>
                     <TableCell className="font-medium max-w-[200px] truncate">
                       {n.title}
+                    </TableCell>
+                    <TableCell>
+                      <Badge variant="outline" className="text-xs">
+                        {n.targetRole ?? "ALL"}
+                      </Badge>
                     </TableCell>
                     <TableCell>
                       <Badge variant="secondary" className="text-xs">
@@ -241,6 +250,24 @@ export default function HeadteacherNoticesPage() {
                 placeholder="Notice title"
                 className="mt-1"
               />
+            </div>
+            <div>
+              <Label htmlFor="notice-target">Target Audience</Label>
+              <select
+                id="notice-target"
+                value={targetRole}
+                onChange={(e) =>
+                  setTargetRole(
+                    e.target.value as "ALL" | "STAFF" | "TEACHER" | "STUDENT",
+                  )
+                }
+                className="border-input bg-background mt-1 h-10 w-full rounded-md border px-3 text-sm"
+              >
+                <option value="ALL">Everyone (All Roles)</option>
+                <option value="STUDENT">Students Only</option>
+                <option value="TEACHER">Teachers Only</option>
+                <option value="STAFF">All Staff (Headteacher &amp; Teachers)</option>
+              </select>
             </div>
             <div>
               <Label htmlFor="notice-body">Body</Label>

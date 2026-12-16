@@ -1,14 +1,26 @@
 import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/db";
 import { getSession } from "@/lib/auth";
+import { z } from "zod";
+
+const noticeSchema = z.object({
+  title: z.string().trim().min(1, "Title is required").max(200),
+  body: z.string().trim().min(1, "Body is required"),
+  targetRole: z.enum(["ALL", "STAFF", "TEACHER", "STUDENT"]).default("ALL"),
+});
 
 const AUTHORIZED_ROLES = ["ADMIN", "HEADTEACHER"] as const;
 
 export async function GET(request: NextRequest) {
   const session = await getSession();
-  if (!session || !AUTHORIZED_ROLES.includes(session.role as (typeof AUTHORIZED_ROLES)[number])) {
+  if (
+    !session ||
+    !session.schoolId ||
+    !AUTHORIZED_ROLES.includes(session.role as (typeof AUTHORIZED_ROLES)[number])
+  ) {
     return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
   }
+  const schoolId = session.schoolId;
 
   try {
     const { searchParams } = new URL(request.url);
@@ -17,12 +29,17 @@ export async function GET(request: NextRequest) {
 
     const [data, total] = await Promise.all([
       prisma.notice.findMany({
-        include: { postedByUser: { select: { googleEmail: true, role: true } } },
+        where: { schoolId },
+        include: {
+          postedByUser: {
+            select: { fullName: true, googleEmail: true, role: true },
+          },
+        },
         orderBy: { createdAt: "desc" },
         skip: (page - 1) * limit,
         take: limit,
       }),
-      prisma.notice.count(),
+      prisma.notice.count({ where: { schoolId } }),
     ]);
 
     return NextResponse.json({
@@ -30,7 +47,9 @@ export async function GET(request: NextRequest) {
         id: n.id,
         title: n.title,
         body: n.body,
-        postedBy: n.postedByUser.googleEmail ?? "System",
+        targetRole: n.targetRole,
+        postedBy:
+          n.postedByUser.fullName ?? n.postedByUser.googleEmail ?? "System",
         postedByRole: n.postedByUser.role,
         createdAt: n.createdAt,
       })),
@@ -46,35 +65,49 @@ export async function GET(request: NextRequest) {
 
 export async function POST(request: NextRequest) {
   const session = await getSession();
-  if (!session || !AUTHORIZED_ROLES.includes(session.role as (typeof AUTHORIZED_ROLES)[number])) {
+  if (
+    !session ||
+    !session.schoolId ||
+    !AUTHORIZED_ROLES.includes(session.role as (typeof AUTHORIZED_ROLES)[number])
+  ) {
     return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
   }
+  const schoolId = session.schoolId;
 
   try {
-    const body = await request.json();
-    const { title, body: noticeBody } = body as { title: string; body: string };
-
-    if (!title?.trim() || !noticeBody?.trim()) {
+    const parsed = noticeSchema.safeParse(await request.json());
+    if (!parsed.success) {
       return NextResponse.json(
-        { error: "Title and body are required" },
+        { error: parsed.error.issues[0]?.message ?? "Title and body are required" },
         { status: 400 },
       );
     }
+    const { title, body: noticeBody, targetRole } = parsed.data;
 
     const notice = await prisma.notice.create({
       data: {
+        schoolId,
         title: title.trim(),
         body: noticeBody.trim(),
+        targetRole,
         postedByUserId: session.userId,
       },
-      include: { postedByUser: { select: { googleEmail: true, role: true } } },
+      include: {
+        postedByUser: {
+          select: { fullName: true, googleEmail: true, role: true },
+        },
+      },
     });
 
     return NextResponse.json({
       id: notice.id,
       title: notice.title,
       body: notice.body,
-      postedBy: notice.postedByUser.googleEmail ?? "System",
+      targetRole: notice.targetRole,
+      postedBy:
+        notice.postedByUser.fullName ??
+        notice.postedByUser.googleEmail ??
+        "System",
       postedByRole: notice.postedByUser.role,
       createdAt: notice.createdAt,
     }, { status: 201 });

@@ -1,6 +1,7 @@
 "use client";
 
 import { useRef, useState } from "react";
+import Image from "next/image";
 import { User as UserIcon, Camera, Pencil, X, Check } from "lucide-react";
 import { Card, CardContent } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
@@ -152,9 +153,11 @@ export default function ProfileCard({
           <CardContent className="flex flex-col items-center gap-4 py-6">
             <div className="relative">
               {photoUrl ? (
-                <img
+                <Image
                   src={photoUrl}
                   alt={fullName}
+                  width={112}
+                  height={112}
                   className="border-border size-28 rounded-full border-2 object-cover"
                 />
               ) : (

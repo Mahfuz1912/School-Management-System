@@ -1,11 +1,34 @@
 import { NextRequest, NextResponse } from "next/server";
 import { getSession } from "@/lib/auth";
+import {
+  requireActiveStaffSession,
+  requireActiveStudentSession,
+} from "@/lib/tenant";
 import { getSupabaseAdmin } from "@/lib/supabaseClient";
 import { prisma } from "@/lib/db";
+import { validateImageFile } from "@/lib/utils";
 
 export async function POST(request: NextRequest) {
   const session = await getSession();
   if (!session) {
+    return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+  }
+
+  if (session.role === "STUDENT") {
+    const studentAuth = await requireActiveStudentSession(session);
+    if (!studentAuth.ok) return studentAuth.response;
+  } else if (
+    session.role === "ADMIN" ||
+    session.role === "TEACHER" ||
+    session.role === "HEADTEACHER"
+  ) {
+    const staffAuth = await requireActiveStaffSession(session, [
+      "ADMIN",
+      "TEACHER",
+      "HEADTEACHER",
+    ]);
+    if (!staffAuth.ok) return staffAuth.response;
+  } else if (session.role !== "SUPER_ADMIN") {
     return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
   }
 
@@ -16,18 +39,9 @@ export async function POST(request: NextRequest) {
       return NextResponse.json({ error: "No file provided" }, { status: 400 });
     }
 
-    if (!file.type.startsWith("image/")) {
-      return NextResponse.json(
-        { error: "Only image files are allowed" },
-        { status: 400 },
-      );
-    }
-
-    if (file.size > 5 * 1024 * 1024) {
-      return NextResponse.json(
-        { error: "File size must be under 5 MB" },
-        { status: 400 },
-      );
+    const validation = validateImageFile(file);
+    if (!validation.ok) {
+      return NextResponse.json({ error: validation.error }, { status: 400 });
     }
 
     const admin = getSupabaseAdmin();
@@ -39,8 +53,8 @@ export async function POST(request: NextRequest) {
       await admin.storage.createBucket("profile-photos", { public: true });
     }
 
-    const ext = file.name.split(".").pop() ?? "png";
-    const filename = `${session.userId}-${Date.now()}.${ext}`;
+    const tenantFolder = session.schoolId ?? "platform";
+    const filename = `${tenantFolder}/${session.userId}-${Date.now()}.${validation.ext}`;
 
     const buffer = Buffer.from(await file.arrayBuffer());
     const { error: uploadError } = await admin.storage
@@ -59,24 +73,41 @@ export async function POST(request: NextRequest) {
       data: { publicUrl },
     } = admin.storage.from("profile-photos").getPublicUrl(filename);
 
-    // Update the correct record based on role
-    if (session.role === "STUDENT") {
+    const targetStudentId =
+      (formData.get("studentId") as string | null)?.trim() || null;
+
+    if (session.role === "ADMIN" && session.schoolId && targetStudentId) {
+      const targetStudent = await prisma.student.findFirst({
+        where: {
+          id: targetStudentId,
+          schoolId: session.schoolId,
+          deletedAt: null,
+        },
+        select: { id: true },
+      });
+      if (!targetStudent) {
+        return NextResponse.json(
+          { error: "Student not found in your school" },
+          { status: 404 },
+        );
+      }
+      await prisma.student.update({
+        where: { id: targetStudent.id },
+        data: { photoUrl: publicUrl },
+      });
+    } else if (session.role === "STUDENT") {
       await prisma.student.update({
         where: { id: session.userId },
         data: { photoUrl: publicUrl },
       });
-    } else if (session.role === "ADMIN" || session.role === "TEACHER" || session.role === "HEADTEACHER") {
+    } else if (
+      session.role === "ADMIN" ||
+      session.role === "TEACHER" ||
+      session.role === "HEADTEACHER" ||
+      session.role === "SUPER_ADMIN"
+    ) {
       await prisma.user.update({
         where: { id: session.userId },
-        data: { photoUrl: publicUrl },
-      });
-    }
-
-    // Admin can also upload for a specific student
-    const targetStudentId = formData.get("studentId") as string | null;
-    if (session.role === "ADMIN" && targetStudentId) {
-      await prisma.student.update({
-        where: { id: targetStudentId },
         data: { photoUrl: publicUrl },
       });
     }

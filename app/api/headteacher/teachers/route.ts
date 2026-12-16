@@ -4,29 +4,41 @@ import { getSession } from "@/lib/auth";
 
 export async function GET(request: NextRequest) {
   const session = await getSession();
-  if (session?.role !== "HEADTEACHER") {
+  if (session?.role !== "HEADTEACHER" || !session.schoolId) {
     return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
   }
+  const schoolId = session.schoolId;
 
   try {
     const { searchParams } = new URL(request.url);
-    const search = searchParams.get("search") ?? undefined;
+    const search = searchParams.get("search")?.trim() ?? undefined;
     const role = searchParams.get("role") ?? undefined;
 
     const where = {
+      schoolId,
       deletedAt: null,
       role:
         role && (role === "TEACHER" || role === "HEADTEACHER")
           ? (role as "TEACHER" | "HEADTEACHER")
-          : undefined,
+          : { in: ["TEACHER", "HEADTEACHER"] as ("TEACHER" | "HEADTEACHER")[] },
       ...(search && {
-        googleEmail: { contains: search, mode: "insensitive" as const },
+        OR: [
+          { fullName: { contains: search, mode: "insensitive" as const } },
+          { googleEmail: { contains: search, mode: "insensitive" as const } },
+          { phone: { contains: search, mode: "insensitive" as const } },
+        ],
       }),
     };
 
     const teachers = await prisma.user.findMany({
       where,
-      include: {
+      select: {
+        id: true,
+        fullName: true,
+        phone: true,
+        googleEmail: true,
+        role: true,
+        createdAt: true,
         classesTaught: {
           include: {
             subject: true,

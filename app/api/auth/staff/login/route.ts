@@ -5,27 +5,34 @@ import {
   getDashboardPath,
   type SessionPayload,
 } from "@/lib/auth";
+import { isSchoolAccessible } from "@/lib/tenant";
+import { checkRateLimitDistributed, getClientIp } from "@/lib/utils";
 import bcrypt from "bcryptjs";
 import { z } from "zod";
 
 // ──────────────────────────────────────────────────────────────
 // POST /api/auth/staff/login
 //
-// Email + password login for Headteacher / Teacher.
-// Only works if the staff member has completed registration
-// (passwordHash exists). Returns needsRegistration if they
-// haven't registered yet.
-//
-// Body: { email, password }
+// Email + password login for SUPER_ADMIN, password-enabled ADMIN,
+// HEADTEACHER, and TEACHER.
 // ──────────────────────────────────────────────────────────────
 
 const bodySchema = z.object({
   email: z.string().email(),
   password: z.string().min(1, "Password is required"),
+  requiredRole: z.enum(["SUPER_ADMIN"]).optional(),
 });
 
 export async function POST(req: NextRequest) {
   try {
+    const ip = getClientIp(req);
+    if (!(await checkRateLimitDistributed(`staff-login:${ip}`, 25, 10 * 60 * 1000))) {
+      return NextResponse.json(
+        { error: "Too many login attempts. Please wait a few minutes." },
+        { status: 429 },
+      );
+    }
+
     const body = await req.json();
     const parsed = bodySchema.safeParse(body);
     if (!parsed.success) {
@@ -35,11 +42,15 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    const { email, password } = parsed.data;
+    const { email, password, requiredRole } = parsed.data;
 
-    // Find user by email
-    const user = await prisma.user.findUnique({
-      where: { googleEmail: email },
+    const user = await prisma.user.findFirst({
+      where: { googleEmail: { equals: email, mode: "insensitive" } },
+      include: {
+        school: {
+          select: { id: true, slug: true, status: true, trialEndsAt: true },
+        },
+      },
     });
 
     if (!user || user.deletedAt) {
@@ -49,14 +60,34 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    if (user.role === "ADMIN") {
+    if (requiredRole && user.role !== requiredRole) {
       return NextResponse.json(
-        { error: "Admin accounts use Google sign-in only." },
+        { error: "Access denied. Super Admin account is required." },
         { status: 403 },
       );
     }
 
-    // No passwordHash → needs registration first
+    if (user.role === "ADMIN" && !user.passwordHash) {
+      return NextResponse.json(
+        { error: "This Admin account uses Google sign-in." },
+        { status: 403 },
+      );
+    }
+
+    if (user.role !== "SUPER_ADMIN") {
+      if (!user.school) {
+        return NextResponse.json(
+          { error: "No school linked to this account." },
+          { status: 403 },
+        );
+      }
+      const access = isSchoolAccessible(user.school);
+      if (!access.ok) {
+        return NextResponse.json({ error: access.reason }, { status: 403 });
+      }
+    }
+
+    // No passwordHash (Headteacher/Teacher) → needs registration first
     if (!user.passwordHash) {
       return NextResponse.json(
         {
@@ -68,7 +99,6 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    // Verify password
     const valid = await bcrypt.compare(password, user.passwordHash);
     if (!valid) {
       return NextResponse.json(
@@ -77,11 +107,12 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    // Create session
     const session: SessionPayload = {
       userId: user.id,
       role: user.role,
       authType: "staff",
+      schoolId: user.schoolId ?? null,
+      schoolSlug: user.school?.slug ?? null,
     };
     await createSessionCookie(session);
 

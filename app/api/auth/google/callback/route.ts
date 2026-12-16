@@ -5,50 +5,86 @@ import {
   getDashboardPath,
   type SessionPayload,
 } from "@/lib/auth";
-import { z } from "zod";
+import { verifySupabaseBearerToken } from "@/lib/supabaseClient";
+import { isSchoolAccessible } from "@/lib/tenant";
 
 // ──────────────────────────────────────────────────────────────
 // POST /api/auth/google/callback
 //
 // Called by the client after Supabase Auth completes Google OAuth.
-// The client sends the Supabase user email (extracted from the
-// Supabase session).  This route:
-//   1. Looks up the email in the User table.
-//   2. If found + has passwordHash → creates session, logs in.
-//   3. If found + no passwordHash → redirects to /register.
-//   4. If not found → returns 403.
+// Verifies the Supabase access token from the Authorization header.
 // ──────────────────────────────────────────────────────────────
-
-const bodySchema = z.object({
-  email: z.string().email(),
-  supabaseAuthId: z.string().min(1),
-});
 
 export async function POST(req: NextRequest) {
   try {
-    const body = await req.json();
-    const parsed = bodySchema.safeParse(body);
-    if (!parsed.success) {
+    const { user: verifiedUser, error: authError } =
+      await verifySupabaseBearerToken(req);
+    if (authError || !verifiedUser?.email) {
       return NextResponse.json(
-        { error: "Invalid request body" },
-        { status: 400 },
+        { error: authError ?? "Authentication failed" },
+        { status: 401 },
       );
     }
 
-    const { email, supabaseAuthId } = parsed.data;
+    let requiredRole: string | undefined;
+    try {
+      const body = await req.json();
+      if (body && typeof body.requiredRole === "string") {
+        requiredRole = body.requiredRole;
+      }
+    } catch {
+      // optional body
+    }
 
-    const user = await prisma.user.findUnique({
-      where: { googleEmail: email },
+    const email = verifiedUser.email;
+    const supabaseAuthId = verifiedUser.id;
+
+    const user = await prisma.user.findFirst({
+      where: {
+        googleEmail: { equals: email, mode: "insensitive" },
+      },
+      include: {
+        school: {
+          select: { id: true, slug: true, status: true, trialEndsAt: true },
+        },
+      },
     });
 
     if (!user || user.deletedAt) {
       return NextResponse.json(
         {
           error:
-            "This email is not registered in the system. Please contact the administrator.",
+            "This email is not registered in the system. Please register your school or contact your administrator.",
         },
         { status: 403 },
       );
+    }
+
+    if (requiredRole && user.role !== requiredRole) {
+      return NextResponse.json(
+        { error: "Access denied. Super Admin account is required." },
+        { status: 403 },
+      );
+    }
+
+    if (user.supabaseAuthId && user.supabaseAuthId !== supabaseAuthId) {
+      return NextResponse.json(
+        { error: "Account identity mismatch. Please contact the administrator." },
+        { status: 403 },
+      );
+    }
+
+    if (user.role !== "SUPER_ADMIN") {
+      if (!user.school) {
+        return NextResponse.json(
+          { error: "No school linked to this account." },
+          { status: 403 },
+        );
+      }
+      const access = isSchoolAccessible(user.school);
+      if (!access.ok) {
+        return NextResponse.json({ error: access.reason }, { status: 403 });
+      }
     }
 
     // Update supabaseAuthId if not yet set
@@ -64,11 +100,12 @@ export async function POST(req: NextRequest) {
       (user.role === "HEADTEACHER" || user.role === "TEACHER") &&
       !user.passwordHash
     ) {
+      const targetEmail = user.googleEmail ?? email;
       return NextResponse.json({
         needsRegistration: true,
-        email: user.googleEmail,
+        email: targetEmail,
         role: user.role,
-        redirect: `/register?email=${encodeURIComponent(email)}`,
+        redirect: `/register?email=${encodeURIComponent(targetEmail)}`,
       });
     }
 
@@ -76,6 +113,8 @@ export async function POST(req: NextRequest) {
       userId: user.id,
       role: user.role,
       authType: "staff",
+      schoolId: user.schoolId ?? null,
+      schoolSlug: user.school?.slug ?? null,
     };
 
     await createSessionCookie(session);

@@ -1,34 +1,51 @@
 import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/db";
 import { getSession } from "@/lib/auth";
+import {
+  selectPreferredGradeSystem,
+  summarizeExamSubjects,
+} from "@/lib/grading";
 
 export async function GET(
   _request: NextRequest,
   { params }: { params: Promise<{ studentId: string }> },
 ) {
   const session = await getSession();
-  if (session?.role !== "HEADTEACHER") {
+  if (session?.role !== "HEADTEACHER" || !session.schoolId) {
     return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
   }
+  const schoolId = session.schoolId;
 
   try {
     const { studentId } = await params;
 
-    const student = await prisma.student.findFirst({
-      where: { id: studentId, deletedAt: null },
-      include: {
-        class: true,
-        section: true,
-        examMarks: {
-          include: { subject: true, exam: true },
-          orderBy: { exam: { date: "desc" } },
+    const [student, gradeSystems, school] = await Promise.all([
+      prisma.student.findFirst({
+        where: { id: studentId, schoolId, deletedAt: null },
+        include: {
+          class: true,
+          section: true,
+          examMarks: {
+            include: { subject: true, exam: true },
+            orderBy: { exam: { date: "desc" } },
+          },
         },
-      },
-    });
+      }),
+      prisma.gradeSystem.findMany({
+        where: { schoolId },
+        include: { rules: { orderBy: { minMarks: "desc" } } },
+      }),
+      prisma.school.findUnique({
+        where: { id: schoolId },
+        select: { name: true, eiin: true, address: true },
+      }),
+    ]);
 
     if (!student) {
       return NextResponse.json({ error: "Student not found" }, { status: 404 });
     }
+
+    const activeGradeSystem = selectPreferredGradeSystem(gradeSystems);
 
     // Group marks by exam
     const examMap = new Map<
@@ -42,11 +59,7 @@ export async function GET(
           subjectName: string;
           marksObtained: number;
           totalMarks: number;
-          percentage: number;
         }[];
-        totalObtained: number;
-        totalPossible: number;
-        overallPercentage: number;
       }
     >();
 
@@ -56,33 +69,25 @@ export async function GET(
         examName: mark.exam.name,
         examDate: mark.exam.date,
         subjects: [],
-        totalObtained: 0,
-        totalPossible: 0,
-        overallPercentage: 0,
       };
       existing.subjects.push({
         subjectId: mark.subjectId,
         subjectName: mark.subject.name,
         marksObtained: mark.marksObtained,
         totalMarks: mark.totalMarks,
-        percentage:
-          mark.totalMarks > 0
-            ? Math.round((mark.marksObtained / mark.totalMarks) * 10000) / 100
-            : 0,
       });
-      existing.totalObtained += mark.marksObtained;
-      existing.totalPossible += mark.totalMarks;
       examMap.set(mark.examId, existing);
     }
 
-    // Compute overall percentages
-    const exams = Array.from(examMap.values()).map((e) => ({
-      ...e,
-      overallPercentage:
-        e.totalPossible > 0
-          ? Math.round((e.totalObtained / e.totalPossible) * 10000) / 100
-          : 0,
-    }));
+    const exams = Array.from(examMap.values()).map((e) => {
+      const summary = summarizeExamSubjects(e.subjects, activeGradeSystem);
+      return {
+        examId: e.examId,
+        examName: e.examName,
+        examDate: e.examDate,
+        ...summary,
+      };
+    });
 
     // Compute per-subject averages across all exams
     const subjectAvgMap = new Map<
@@ -120,6 +125,7 @@ export async function GET(
     }));
 
     return NextResponse.json({
+      school,
       student: {
         id: student.id,
         studentIdNumber: student.studentIdNumber,

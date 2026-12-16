@@ -1,6 +1,8 @@
 import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/db";
 import { getSession } from "@/lib/auth";
+import { requireActiveStaffSession } from "@/lib/tenant";
+import { omitPasswordHash } from "@/lib/utils";
 
 const VALID_ROLES = ["ADMIN", "HEADTEACHER", "TEACHER"] as const;
 
@@ -8,22 +10,20 @@ export async function GET(
   _request: NextRequest,
   { params }: { params: Promise<{ id: string }> },
 ) {
-  const session = await getSession();
-  if (session?.role !== "ADMIN") {
-    return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
-  }
+  const auth = await requireActiveStaffSession(await getSession(), ["ADMIN"]);
+  if (!auth.ok) return auth.response;
 
   try {
     const { id } = await params;
     const teacher = await prisma.user.findFirst({
-      where: { id, deletedAt: null },
+      where: { id, schoolId: auth.schoolId, deletedAt: null },
     });
 
     if (!teacher) {
       return NextResponse.json({ error: "Teacher not found" }, { status: 404 });
     }
 
-    return NextResponse.json(teacher);
+    return NextResponse.json(omitPasswordHash(teacher));
   } catch (error) {
     console.error("GET /api/admin/teachers/[id]:", error);
     return NextResponse.json(
@@ -37,13 +37,20 @@ export async function PATCH(
   request: NextRequest,
   { params }: { params: Promise<{ id: string }> },
 ) {
-  const session = await getSession();
-  if (session?.role !== "ADMIN") {
-    return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
-  }
+  const auth = await requireActiveStaffSession(await getSession(), ["ADMIN"]);
+  if (!auth.ok) return auth.response;
+  const schoolId = auth.schoolId;
 
   try {
     const { id } = await params;
+    const target = await prisma.user.findFirst({
+      where: { id, schoolId, deletedAt: null },
+      select: { id: true },
+    });
+    if (!target) {
+      return NextResponse.json({ error: "Teacher not found" }, { status: 404 });
+    }
+
     const body = await request.json();
     const { fullName, phone, googleEmail, role } = body as {
       fullName?: string;
@@ -64,6 +71,12 @@ export async function PATCH(
           { status: 400 },
         );
       }
+      if (id === auth.session.userId && role !== "ADMIN") {
+        return NextResponse.json(
+          { error: "You cannot change your own Admin role" },
+          { status: 400 },
+        );
+      }
       data.role = role;
     }
 
@@ -76,7 +89,11 @@ export async function PATCH(
 
     if (googleEmail && googleEmail.trim()) {
       const existing = await prisma.user.findFirst({
-        where: { googleEmail: googleEmail.trim(), deletedAt: null, id: { not: id } },
+        where: {
+          googleEmail: { equals: googleEmail.trim(), mode: "insensitive" },
+          id: { not: id },
+        },
+        select: { id: true },
       });
       if (existing) {
         return NextResponse.json(
@@ -91,7 +108,7 @@ export async function PATCH(
       data,
     });
 
-    return NextResponse.json(updated);
+    return NextResponse.json(omitPasswordHash(updated));
   } catch (error) {
     console.error("PATCH /api/admin/teachers/[id]:", error);
     return NextResponse.json(
@@ -105,17 +122,24 @@ export async function DELETE(
   _request: NextRequest,
   { params }: { params: Promise<{ id: string }> },
 ) {
-  const session = await getSession();
-  if (session?.role !== "ADMIN") {
-    return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
-  }
+  const auth = await requireActiveStaffSession(await getSession(), ["ADMIN"]);
+  if (!auth.ok) return auth.response;
 
   try {
     const { id } = await params;
-    await prisma.user.update({
-      where: { id },
+    if (id === auth.session.userId) {
+      return NextResponse.json(
+        { error: "You cannot delete your own account" },
+        { status: 400 },
+      );
+    }
+    const result = await prisma.user.updateMany({
+      where: { id, schoolId: auth.schoolId, deletedAt: null },
       data: { deletedAt: new Date() },
     });
+    if (result.count === 0) {
+      return NextResponse.json({ error: "Teacher not found" }, { status: 404 });
+    }
 
     return NextResponse.json({ success: true });
   } catch (error) {

@@ -1,5 +1,5 @@
 // ──────────────────────────────────────────────────────────────
-// Prisma Schema — SUPA School Management System V1
+// Prisma Schema — SUPA School Management System (Multi-Tenant SaaS)
 // Provider: PostgreSQL (Supabase)
 // ──────────────────────────────────────────────────────────────
 
@@ -17,9 +17,25 @@ datasource db {
 // ──────────────────────────────────────────────────────────────
 
 enum UserRole {
+  SUPER_ADMIN
   ADMIN
   HEADTEACHER
   TEACHER
+}
+
+enum SchoolStatus {
+  PENDING
+  TRIAL
+  ACTIVE
+  SUSPENDED
+  REJECTED
+}
+
+enum PlanTier {
+  TRIAL
+  BASIC
+  PRO
+  ENTERPRISE
 }
 
 enum AttendanceStatus {
@@ -40,100 +56,203 @@ enum LeaveStatus {
   REJECTED
 }
 
+enum NoticeTarget {
+  ALL
+  STAFF
+  TEACHER
+  STUDENT
+}
+
+enum FeeStatus {
+  PENDING
+  PAID
+}
+
+enum PurchaseType {
+  NEW_SCHOOL
+  UPGRADE
+  RENEWAL
+}
+
+enum PurchaseStatus {
+  PENDING
+  APPROVED
+  REJECTED
+}
+
 // ──────────────────────────────────────────────────────────────
 // Models
 // ──────────────────────────────────────────────────────────────
 
-/// Singleton table — only ever one row.
+/// Multi-tenant root: each school is an isolated SaaS tenant.
 model School {
-  id            String   @id @default(cuid())
-  name          String
-  eiin          String   @unique
-  address       String
-  logoUrl       String?
-  phone         String?
-  email         String?
-  website       String?
-  principalName String?
-  motto         String?
+  id              String       @id @default(cuid())
+  slug            String       @unique
+  name            String
+  eiin            String       @unique
+  address         String
+  logoUrl         String?
+  phone           String?
+  email           String?
+  website         String?
+  principalName   String?
+  motto           String?
   establishedYear Int?
-  createdAt     DateTime @default(now())
-  updatedAt     DateTime @updatedAt
+  status          SchoolStatus @default(PENDING)
+  planTier        PlanTier     @default(TRIAL)
+  requestedPlan   PlanTier?
+  billingCycle    String       @default("MONTHLY")
+  monthlyPrice    Int          @default(0)
+  paymentNote     String?
+  approvedAt      DateTime?
+  maxStudents     Int          @default(150)
+  maxTeachers     Int          @default(25)
+  trialEndsAt     DateTime?
+  isPublicListed  Boolean      @default(true)
+  ownerUserId     String?
+  createdAt       DateTime     @default(now())
+  updatedAt       DateTime     @updatedAt
+
+  // Tenant relations
+  ownerUser          User?                 @relation("SchoolOwner", fields: [ownerUserId], references: [id], onDelete: SetNull)
+  purchases          SchoolPurchase[]
+  studyYears         StudyYear[]
+  users              User[]
+  students           Student[]
+  classes            Class[]
+  sections           Section[]
+  subjects           Subject[]
+  teacherAssignments TeacherSubjectClass[]
+  attendances        Attendance[]
+  teacherAttendances TeacherAttendance[]
+  exams              Exam[]
+  examTypes          ExamType[]
+  gradeSystems       GradeSystem[]
+  examMarks          ExamMark[]
+  classRoutines      ClassRoutine[]
+  notices            Notice[]
+  feeInvoices        FeeInvoice[]
+  leaveApplications  LeaveApplication[]
+  attendanceLogs     AttendanceLog[]
+  examMarkLogs       ExamMarkLog[]
+  carouselSlides     CarouselSlide[]
+
+  @@index([status])
+  @@index([ownerUserId])
+}
+
+/// Tracks every SaaS package purchase, upgrade, or renewal for a Buyer.
+model SchoolPurchase {
+  id           String         @id @default(cuid())
+  buyerUserId  String
+  schoolId     String
+  planTier     PlanTier
+  billingCycle String         @default("MONTHLY")
+  amount       Int            @default(0)
+  paymentNote  String?
+  purchaseType PurchaseType   @default(NEW_SCHOOL)
+  status       PurchaseStatus @default(PENDING)
+  approvedAt   DateTime?
+  createdAt    DateTime       @default(now())
+
+  buyer  User   @relation(fields: [buyerUserId], references: [id], onDelete: Cascade)
+  school School @relation(fields: [schoolId], references: [id], onDelete: Cascade)
+
+  @@index([buyerUserId])
+  @@index([schoolId])
+  @@index([status])
 }
 
 model StudyYear {
   id        String    @id @default(cuid())
-  name      String    @unique
+  schoolId  String
+  name      String
   startDate DateTime
   endDate   DateTime
   isCurrent Boolean   @default(false)
   createdAt DateTime  @default(now())
+
+  school    School    @relation(fields: [schoolId], references: [id], onDelete: Cascade)
   students  Student[]
+
+  @@unique([schoolId, name])
+  @@index([schoolId])
 }
 
 model User {
-  id              String         @id @default(cuid())
-  role            UserRole
-  googleEmail     String?        @unique
-  supabaseAuthId  String?        @unique
-  passwordHash    String?
-  mustChangePassword Boolean    @default(false)
-  fullName        String?
-  phone           String?
-  photoUrl        String?
-  dateOfBirth     DateTime?
-  address         String?
-  deletedAt       DateTime?
-  createdAt       DateTime       @default(now())
-
-  // Relations
-  classesTaught   TeacherSubjectClass[]
-  noticesPosted   Notice[]
-  attendanceMarked Attendance[]
-  teacherAttendance TeacherAttendance[]
-  leaveApplications LeaveApplication[] @relation("LeaveApplicant")
-  leaveReviews    LeaveApplication[]  @relation("LeaveReviewer")
-  classRoutines   ClassRoutine[]
-  attendanceEdits AttendanceLog[]
-  examMarkEdits   ExamMarkLog[]
-
-  @@index([role])
-}
-
-model Student {
   id                 String    @id @default(cuid())
-  studentIdNumber    String    @unique
-  fullName           String
-  classId            String
-  sectionId          String
-  guardianPhoneNumber String
-  passwordHash       String
-  mustChangePassword Boolean   @default(true)
-  failedLoginAttempts Int      @default(0)
-  lockedUntil         DateTime?
-  admissionYear      Int
-  classRoll           Int?
-  renewed            Boolean   @default(true)
-  yearId             String?
-  // Personal details
-  fatherName         String?
-  motherName         String?
-  dateOfBirth        DateTime?
-  bloodGroup         String?
-  gender             String?
+  schoolId           String?
+  role               UserRole
+  googleEmail        String?   @unique
+  supabaseAuthId     String?   @unique
+  passwordHash       String?
+  mustChangePassword Boolean   @default(false)
+  fullName           String?
   phone              String?
-  address            String?
   photoUrl           String?
+  dateOfBirth        DateTime?
+  address            String?
   deletedAt          DateTime?
   createdAt          DateTime  @default(now())
 
   // Relations
-  class              Class               @relation(fields: [classId], references: [id])
-  section            Section             @relation(fields: [sectionId], references: [id])
-  studyYear          StudyYear?          @relation(fields: [yearId], references: [id])
-  attendances        Attendance[]
-  examMarks          ExamMark[]
+  school            School?               @relation(fields: [schoolId], references: [id], onDelete: Cascade)
+  ownedSchools      School[]              @relation("SchoolOwner")
+  purchases         SchoolPurchase[]
+  classesTaught     TeacherSubjectClass[]
+  noticesPosted     Notice[]
+  attendanceMarked  Attendance[]
+  teacherAttendance TeacherAttendance[]
+  leaveApplications LeaveApplication[]    @relation("LeaveApplicant")
+  leaveReviews      LeaveApplication[]    @relation("LeaveReviewer")
+  classRoutines     ClassRoutine[]
+  attendanceEdits   AttendanceLog[]
+  examMarkEdits     ExamMarkLog[]
+  feeCollections    FeeInvoice[]
 
+  @@index([schoolId])
+  @@index([role])
+}
+
+model Student {
+  id                  String    @id @default(cuid())
+  schoolId            String
+  studentIdNumber     String
+  fullName            String
+  classId             String
+  sectionId           String
+  guardianPhoneNumber String
+  passwordHash        String
+  mustChangePassword  Boolean   @default(true)
+  failedLoginAttempts Int       @default(0)
+  lockedUntil         DateTime?
+  admissionYear       Int
+  classRoll           Int?
+  renewed             Boolean   @default(true)
+  yearId              String?
+  // Personal details
+  fatherName          String?
+  motherName          String?
+  dateOfBirth         DateTime?
+  bloodGroup          String?
+  gender              String?
+  phone               String?
+  address             String?
+  photoUrl            String?
+  deletedAt           DateTime?
+  createdAt           DateTime  @default(now())
+
+  // Relations
+  school      School       @relation(fields: [schoolId], references: [id], onDelete: Cascade)
+  class       Class        @relation(fields: [classId], references: [id])
+  section     Section      @relation(fields: [sectionId], references: [id])
+  studyYear   StudyYear?   @relation(fields: [yearId], references: [id])
+  attendances Attendance[]
+  examMarks   ExamMark[]
+  feeInvoices FeeInvoice[]
+
+  @@unique([schoolId, studentIdNumber])
+  @@index([schoolId])
   @@index([guardianPhoneNumber])
   @@index([classId, sectionId])
   @@index([fullName])
@@ -141,146 +260,176 @@ model Student {
 }
 
 model Class {
-  id        String   @id @default(cuid())
+  id        String    @id @default(cuid())
+  schoolId  String
   name      String
   deletedAt DateTime?
-  createdAt DateTime @default(now())
+  createdAt DateTime  @default(now())
 
   // Relations
-  students         Student[]
-  sections         Section[]
-  subjects         Subject[]
+  school             School                @relation(fields: [schoolId], references: [id], onDelete: Cascade)
+  students           Student[]
+  sections           Section[]
+  subjects           Subject[]
   teacherAssignments TeacherSubjectClass[]
-  exams            Exam[]
-  classRoutines    ClassRoutine[]
+  exams              Exam[]
+  classRoutines      ClassRoutine[]
 
-  @@unique([name])
+  @@unique([schoolId, name])
+  @@index([schoolId])
 }
 
 model Section {
-  id        String   @id @default(cuid())
+  id        String    @id @default(cuid())
+  schoolId  String
   name      String
   classId   String
   deletedAt DateTime?
-  createdAt DateTime @default(now())
+  createdAt DateTime  @default(now())
 
   // Relations
-  class              Class               @relation(fields: [classId], references: [id])
+  school             School                @relation(fields: [schoolId], references: [id], onDelete: Cascade)
+  class              Class                 @relation(fields: [classId], references: [id])
   students           Student[]
   teacherAssignments TeacherSubjectClass[]
   classRoutines      ClassRoutine[]
 
   @@unique([classId, name])
+  @@index([schoolId])
 }
 
 model Subject {
   id        String   @id @default(cuid())
+  schoolId  String
   name      String
   classId   String
   createdAt DateTime @default(now())
 
   // Relations
-  class              Class               @relation(fields: [classId], references: [id])
+  school             School                @relation(fields: [schoolId], references: [id], onDelete: Cascade)
+  class              Class                 @relation(fields: [classId], references: [id])
   teacherAssignments TeacherSubjectClass[]
   examMarks          ExamMark[]
   classRoutines      ClassRoutine[]
 
   @@unique([name, classId])
+  @@index([schoolId])
 }
 
 /// Join table: which teacher teaches which subject in which class/section.
 model TeacherSubjectClass {
-  id        String  @id @default(cuid())
+  id        String @id @default(cuid())
+  schoolId  String
   teacherId String
   subjectId String
   classId   String
   sectionId String
 
   // Relations
-  teacher  User    @relation(fields: [teacherId], references: [id])
-  subject  Subject @relation(fields: [subjectId], references: [id])
-  class    Class   @relation(fields: [classId], references: [id])
-  section  Section @relation(fields: [sectionId], references: [id])
+  school  School  @relation(fields: [schoolId], references: [id], onDelete: Cascade)
+  teacher User    @relation(fields: [teacherId], references: [id])
+  subject Subject @relation(fields: [subjectId], references: [id])
+  class   Class   @relation(fields: [classId], references: [id])
+  section Section @relation(fields: [sectionId], references: [id])
 
   @@unique([teacherId, subjectId, classId, sectionId])
+  @@index([schoolId])
   @@index([classId, sectionId])
 }
 
 model Attendance {
-  id               String           @id @default(cuid())
-  studentId        String
-  date             DateTime         @db.Date
-  status           AttendanceStatus
+  id                String           @id @default(cuid())
+  schoolId          String
+  studentId         String
+  date              DateTime         @db.Date
+  status            AttendanceStatus
   markedByTeacherId String
 
   // Relations
-  student          Student @relation(fields: [studentId], references: [id])
-  markedByTeacher  User    @relation(fields: [markedByTeacherId], references: [id])
-  editLogs         AttendanceLog[]
+  school          School          @relation(fields: [schoolId], references: [id], onDelete: Cascade)
+  student         Student         @relation(fields: [studentId], references: [id])
+  markedByTeacher User            @relation(fields: [markedByTeacherId], references: [id])
+  editLogs        AttendanceLog[]
 
   @@unique([studentId, date])
+  @@index([schoolId])
   @@index([date])
   @@index([markedByTeacherId])
 }
 
 model TeacherAttendance {
-  id        String                 @id @default(cuid())
+  id        String                  @id @default(cuid())
+  schoolId  String
   teacherId String
-  date      DateTime               @db.Date
+  date      DateTime                @db.Date
   status    TeacherAttendanceStatus
 
   // Relations
-  teacher   User   @relation(fields: [teacherId], references: [id])
+  school  School @relation(fields: [schoolId], references: [id], onDelete: Cascade)
+  teacher User   @relation(fields: [teacherId], references: [id])
 
   @@unique([teacherId, date])
+  @@index([schoolId])
   @@index([date])
 }
 
 model Exam {
-  id         String    @id @default(cuid())
-  name       String
-  date       DateTime  @db.Date
-  classId    String
-  examTypeId String?
-  createdAt  DateTime  @default(now())
+  id          String   @id @default(cuid())
+  schoolId    String
+  name        String
+  date        DateTime @db.Date
+  classId     String
+  examTypeId  String?
+  isPublished Boolean  @default(true)
+  createdAt   DateTime @default(now())
 
   // Relations
+  school    School     @relation(fields: [schoolId], references: [id], onDelete: Cascade)
   class     Class      @relation(fields: [classId], references: [id])
   examType  ExamType?  @relation(fields: [examTypeId], references: [id])
   examMarks ExamMark[]
 
+  @@index([schoolId])
   @@index([classId])
   @@index([examTypeId])
 }
 
 model ExamType {
   id        String   @id @default(cuid())
-  name      String   @unique
+  schoolId  String
+  name      String
   createdAt DateTime @default(now())
 
   // Relations
-  exams Exam[]
+  school School @relation(fields: [schoolId], references: [id], onDelete: Cascade)
+  exams  Exam[]
+
+  @@unique([schoolId, name])
+  @@index([schoolId])
 }
 
 model GradeSystem {
   id        String   @id @default(cuid())
+  schoolId  String
   type      String   // CGPA | GPA | TOTAL_MARK
   createdAt DateTime @default(now())
 
   // Relations
-  rules GradeRule[]
+  school School      @relation(fields: [schoolId], references: [id], onDelete: Cascade)
+  rules  GradeRule[]
 
-  @@unique([type])
+  @@unique([schoolId, type])
+  @@index([schoolId])
 }
 
 model GradeRule {
-  id           String  @id @default(cuid())
+  id            String   @id @default(cuid())
   gradeSystemId String
-  letter       String  // A+, A, A-, B+, B, B-, C, D, F
-  minMarks     Float
-  maxMarks     Float
-  gpaPoints    Float?  // for CGPA (0-4.0) or GPA (0-5.0)
-  createdAt    DateTime @default(now())
+  letter        String   // A+, A, A-, B+, B, B-, C, D, F
+  minMarks      Float
+  maxMarks      Float
+  gpaPoints     Float?   // for CGPA (0-4.0) or GPA (0-5.0)
+  createdAt     DateTime @default(now())
 
   // Relations
   gradeSystem GradeSystem @relation(fields: [gradeSystemId], references: [id], onDelete: Cascade)
@@ -290,25 +439,29 @@ model GradeRule {
 }
 
 model ExamMark {
-  id           String @id @default(cuid())
-  examId       String
-  studentId    String
-  subjectId    String
+  id            String @id @default(cuid())
+  schoolId      String
+  examId        String
+  studentId     String
+  subjectId     String
   marksObtained Float
-  totalMarks   Float
+  totalMarks    Float
 
   // Relations
-  exam     Exam    @relation(fields: [examId], references: [id])
-  student  Student @relation(fields: [studentId], references: [id])
-  subject  Subject @relation(fields: [subjectId], references: [id])
+  school   School        @relation(fields: [schoolId], references: [id], onDelete: Cascade)
+  exam     Exam          @relation(fields: [examId], references: [id])
+  student  Student       @relation(fields: [studentId], references: [id])
+  subject  Subject       @relation(fields: [subjectId], references: [id])
   editLogs ExamMarkLog[]
 
   @@unique([examId, studentId, subjectId])
+  @@index([schoolId])
   @@index([studentId])
 }
 
 model ClassRoutine {
   id        String   @id @default(cuid())
+  schoolId  String
   classId   String
   sectionId String
   dayOfWeek Int      // 0=Sunday .. 6=Saturday
@@ -318,88 +471,131 @@ model ClassRoutine {
   teacherId String
 
   // Relations
-  class    Class   @relation(fields: [classId], references: [id])
-  section  Section @relation(fields: [sectionId], references: [id])
-  subject  Subject @relation(fields: [subjectId], references: [id])
-  teacher  User    @relation(fields: [teacherId], references: [id])
+  school  School  @relation(fields: [schoolId], references: [id], onDelete: Cascade)
+  class   Class   @relation(fields: [classId], references: [id])
+  section Section @relation(fields: [sectionId], references: [id])
+  subject Subject @relation(fields: [subjectId], references: [id])
+  teacher User    @relation(fields: [teacherId], references: [id])
 
   @@unique([classId, sectionId, dayOfWeek, startTime])
+  @@index([schoolId])
   @@index([dayOfWeek])
 }
 
 model Notice {
-  id            String   @id @default(cuid())
-  title         String
-  body          String
+  id             String       @id @default(cuid())
+  schoolId       String
+  title          String
+  body           String
+  targetRole     NoticeTarget @default(ALL)
   postedByUserId String
-  createdAt     DateTime @default(now())
+  createdAt      DateTime     @default(now())
 
   // Relations
-  postedByUser  User @relation(fields: [postedByUserId], references: [id])
+  school       School @relation(fields: [schoolId], references: [id], onDelete: Cascade)
+  postedByUser User   @relation(fields: [postedByUserId], references: [id])
 
-  @@index([createdAt])
+  @@index([schoolId, createdAt])
+  @@index([targetRole])
+}
+
+model FeeInvoice {
+  id                String    @id @default(cuid())
+  schoolId          String
+  studentId         String
+  title             String
+  amount            Float
+  dueDate           DateTime  @db.Date
+  status            FeeStatus @default(PENDING)
+  paidAt            DateTime?
+  receiptNo         String?
+  paymentMethod     String?
+  collectedByUserId String?
+  remarks           String?
+  createdAt         DateTime  @default(now())
+
+  school          School  @relation(fields: [schoolId], references: [id], onDelete: Cascade)
+  student         Student @relation(fields: [studentId], references: [id])
+  collectedByUser User?   @relation(fields: [collectedByUserId], references: [id])
+
+  @@unique([schoolId, receiptNo])
+  @@index([schoolId])
+  @@index([studentId])
+  @@index([status])
+  @@index([dueDate])
 }
 
 model LeaveApplication {
-  id              String     @id @default(cuid())
-  teacherId       String
-  startDate       DateTime   @db.Date
-  endDate         DateTime   @db.Date
-  reason          String
-  status          LeaveStatus @default(PENDING)
+  id               String      @id @default(cuid())
+  schoolId         String
+  teacherId        String
+  startDate        DateTime    @db.Date
+  endDate          DateTime    @db.Date
+  reason           String
+  status           LeaveStatus @default(PENDING)
   reviewedByUserId String?
-  createdAt       DateTime   @default(now())
+  createdAt        DateTime    @default(now())
 
   // Relations
-  teacher        User  @relation("LeaveApplicant", fields: [teacherId], references: [id])
-  reviewedByUser User? @relation("LeaveReviewer", fields: [reviewedByUserId], references: [id])
+  school         School @relation(fields: [schoolId], references: [id], onDelete: Cascade)
+  teacher        User   @relation("LeaveApplicant", fields: [teacherId], references: [id])
+  reviewedByUser User?  @relation("LeaveReviewer", fields: [reviewedByUserId], references: [id])
 
+  @@index([schoolId])
   @@index([teacherId])
   @@index([status])
 }
 
-
 /// Audit log for student attendance edits.
 model AttendanceLog {
-  id                String           @id @default(cuid())
-  attendanceId      String
-  previousStatus    AttendanceStatus
-  newStatus         AttendanceStatus
+  id                 String           @id @default(cuid())
+  schoolId           String
+  attendanceId       String
+  previousStatus     AttendanceStatus
+  newStatus          AttendanceStatus
   changedByTeacherId String
-  createdAt         DateTime         @default(now())
+  createdAt          DateTime         @default(now())
 
-  attendance        Attendance       @relation(fields: [attendanceId], references: [id])
-  changedByTeacher  User             @relation(fields: [changedByTeacherId], references: [id])
+  school           School     @relation(fields: [schoolId], references: [id], onDelete: Cascade)
+  attendance       Attendance @relation(fields: [attendanceId], references: [id])
+  changedByTeacher User       @relation(fields: [changedByTeacherId], references: [id])
 
+  @@index([schoolId])
   @@index([attendanceId])
   @@index([changedByTeacherId])
 }
 
 /// Audit log for exam mark edits.
 model ExamMarkLog {
-  id                      String  @id @default(cuid())
-  examMarkId              String
-  previousMarksObtained   Float
-  previousTotalMarks      Float
-  newMarksObtained        Float
-  newTotalMarks           Float
-  changedByTeacherId      String
-  createdAt               DateTime @default(now())
+  id                    String   @id @default(cuid())
+  schoolId              String
+  examMarkId            String
+  previousMarksObtained Float
+  previousTotalMarks    Float
+  newMarksObtained      Float
+  newTotalMarks         Float
+  changedByTeacherId    String
+  createdAt             DateTime @default(now())
 
-  examMark                ExamMark @relation(fields: [examMarkId], references: [id])
-  changedByTeacher        User     @relation(fields: [changedByTeacherId], references: [id])
+  school           School   @relation(fields: [schoolId], references: [id], onDelete: Cascade)
+  examMark         ExamMark @relation(fields: [examMarkId], references: [id])
+  changedByTeacher User     @relation(fields: [changedByTeacherId], references: [id])
 
+  @@index([schoolId])
   @@index([examMarkId])
   @@index([changedByTeacherId])
 }
 
 model CarouselSlide {
   id        String   @id @default(cuid())
+  schoolId  String
   imageUrl  String
   title     String
   paragraph String
   order     Int      @default(0)
   createdAt DateTime @default(now())
 
-  @@index([order])
+  school School @relation(fields: [schoolId], references: [id], onDelete: Cascade)
+
+  @@index([schoolId, order])
 }

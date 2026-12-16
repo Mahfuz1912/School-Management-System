@@ -1,4 +1,5 @@
-import { createClient, type SupabaseClient } from "@supabase/supabase-js";
+import { createClient, type SupabaseClient, type User as SupabaseUser } from "@supabase/supabase-js";
+import type { NextRequest } from "next/server";
 
 // ──────────────────────────────────────────────────────────────
 // SECURITY BOUNDARY
@@ -49,4 +50,34 @@ export function getSupabaseAdmin(): SupabaseClient {
     _supabaseAdmin = createClient(url, key);
   }
   return _supabaseAdmin;
+}
+
+/**
+ * Verifies a Supabase `Authorization: Bearer <access_token>` header on the server.
+ * Never trust client-supplied email/userId fields without verifying the JWT via Supabase.
+ */
+export async function verifySupabaseBearerToken(
+  req: NextRequest,
+): Promise<{ user: SupabaseUser | null; error: string | null }> {
+  const authHeader = req.headers.get("authorization");
+  if (!authHeader?.startsWith("Bearer ")) {
+    return { user: null, error: "Missing authorization token" };
+  }
+
+  const token = authHeader.slice(7).trim();
+  if (!token) {
+    return { user: null, error: "Missing authorization token" };
+  }
+
+  const supabase = getSupabaseAdmin();
+  const {
+    data: { user },
+    error,
+  } = await supabase.auth.getUser(token);
+
+  if (error || !user) {
+    return { user: null, error: "Invalid or expired authentication token" };
+  }
+
+  return { user, error: null };
 }

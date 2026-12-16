@@ -4,9 +4,10 @@ import { getSession } from "@/lib/auth";
 
 export async function GET(request: NextRequest) {
   const session = await getSession();
-  if (session?.role !== "ADMIN") {
+  if (session?.role !== "ADMIN" || !session.schoolId) {
     return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
   }
+  const schoolId = session.schoolId;
 
   try {
     const { searchParams } = new URL(request.url);
@@ -18,6 +19,7 @@ export async function GET(request: NextRequest) {
     const search = searchParams.get("search") ?? undefined;
 
     const where = {
+      schoolId,
       deletedAt: null,
       ...(search && {
         name: { contains: search, mode: "insensitive" as const },
@@ -51,32 +53,54 @@ export async function GET(request: NextRequest) {
 
 export async function POST(request: NextRequest) {
   const session = await getSession();
-  if (session?.role !== "ADMIN") {
+  if (session?.role !== "ADMIN" || !session.schoolId) {
     return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
   }
+  const schoolId = session.schoolId;
 
   try {
     const body = await request.json();
     const { name } = body as { name: string };
 
-    if (!name) {
+    const trimmedName = name?.trim();
+    if (!trimmedName) {
       return NextResponse.json({ error: "Name is required" }, { status: 400 });
     }
 
     const existing = await prisma.class.findFirst({
-      where: { name },
+      where: {
+        schoolId,
+        name: { equals: trimmedName, mode: "insensitive" },
+      },
+      include: { sections: { where: { deletedAt: null } } },
     });
-    if (existing) {
+    if (existing && !existing.deletedAt) {
       return NextResponse.json(
         { error: "A class with this name already exists" },
         { status: 409 },
       );
     }
 
+    if (existing && existing.deletedAt) {
+      const reactivated = await prisma.class.update({
+        where: { id: existing.id },
+        data: {
+          deletedAt: null,
+          name: trimmedName,
+          ...(existing.sections.length === 0 && {
+            sections: { create: { name: "Section A", schoolId } },
+          }),
+        },
+        include: { sections: { where: { deletedAt: null } } },
+      });
+      return NextResponse.json(reactivated, { status: 201 });
+    }
+
     const created = await prisma.class.create({
       data: {
-        name,
-        sections: { create: { name: "Section A" } },
+        schoolId,
+        name: trimmedName,
+        sections: { create: { name: "Section A", schoolId } },
       },
       include: { sections: true },
     });

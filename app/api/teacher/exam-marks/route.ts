@@ -87,9 +87,10 @@ export async function GET(request: NextRequest) {
 
 export async function POST(request: NextRequest) {
   const session = await getSession();
-  if (session?.role !== "TEACHER") {
+  if (session?.role !== "TEACHER" || !session.schoolId) {
     return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
   }
+  const schoolId = session.schoolId;
 
   try {
     const body = await request.json();
@@ -166,6 +167,7 @@ export async function POST(request: NextRequest) {
             // Audit log for edits
             await prisma.examMarkLog.create({
               data: {
+                schoolId,
                 examMarkId: existing.id,
                 previousMarksObtained: existing.marksObtained,
                 previousTotalMarks: existing.totalMarks,
@@ -187,6 +189,7 @@ export async function POST(request: NextRequest) {
 
         return prisma.examMark.create({
           data: {
+            schoolId,
             examId,
             studentId: entry.studentId,
             subjectId,

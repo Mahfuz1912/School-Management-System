@@ -1,10 +1,20 @@
-import { NextResponse } from "next/server";
+import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/db";
 
-export async function GET() {
+export async function GET(request: NextRequest) {
   try {
+    const slug = request.nextUrl.searchParams.get("slug")?.trim().toLowerCase();
+    const schoolId = request.nextUrl.searchParams.get("schoolId")?.trim();
+
+    if (!slug && !schoolId) {
+      return NextResponse.json({ classes: [] });
+    }
+
     const classes = await prisma.class.findMany({
-      where: { deletedAt: null },
+      where: {
+        deletedAt: null,
+        ...(schoolId ? { schoolId } : { school: { slug } }),
+      },
       include: {
         sections: { where: { deletedAt: null }, orderBy: { name: "asc" } },
       },

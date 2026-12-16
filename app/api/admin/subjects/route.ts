@@ -4,9 +4,10 @@ import { getSession } from "@/lib/auth";
 
 export async function GET(request: NextRequest) {
   const session = await getSession();
-  if (session?.role !== "ADMIN") {
+  if (session?.role !== "ADMIN" || !session.schoolId) {
     return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
   }
+  const schoolId = session.schoolId;
 
   try {
     const { searchParams } = new URL(request.url);
@@ -19,6 +20,7 @@ export async function GET(request: NextRequest) {
     const classId = searchParams.get("classId") ?? undefined;
 
     const where = {
+      schoolId,
       ...(classId && { classId }),
       ...(search && {
         name: { contains: search, mode: "insensitive" as const },
@@ -53,9 +55,10 @@ export async function GET(request: NextRequest) {
 
 export async function POST(request: NextRequest) {
   const session = await getSession();
-  if (session?.role !== "ADMIN") {
+  if (session?.role !== "ADMIN" || !session.schoolId) {
     return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
   }
+  const schoolId = session.schoolId;
 
   try {
     const body = await request.json();
@@ -68,8 +71,16 @@ export async function POST(request: NextRequest) {
       return NextResponse.json({ error: "Class is required" }, { status: 400 });
     }
 
+    const cls = await prisma.class.findFirst({
+      where: { id: classId, schoolId, deletedAt: null },
+      select: { id: true },
+    });
+    if (!cls) {
+      return NextResponse.json({ error: "Class not found" }, { status: 404 });
+    }
+
     const existing = await prisma.subject.findFirst({
-      where: { name: name.trim(), classId },
+      where: { schoolId, name: name.trim(), classId },
     });
     if (existing) {
       return NextResponse.json(
@@ -79,7 +90,7 @@ export async function POST(request: NextRequest) {
     }
 
     const created = await prisma.subject.create({
-      data: { name: name.trim(), classId },
+      data: { schoolId, name: name.trim(), classId },
       include: { class: { select: { id: true, name: true } } },
     });
     return NextResponse.json(created, { status: 201 });

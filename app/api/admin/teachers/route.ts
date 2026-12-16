@@ -1,14 +1,15 @@
 import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/db";
 import { getSession } from "@/lib/auth";
+import { checkTenantQuota, requireActiveStaffSession } from "@/lib/tenant";
+import { omitPasswordHash } from "@/lib/utils";
 
 const VALID_ROLES = ["ADMIN", "HEADTEACHER", "TEACHER"] as const;
 
 export async function GET(request: NextRequest) {
-  const session = await getSession();
-  if (session?.role !== "ADMIN") {
-    return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
-  }
+  const auth = await requireActiveStaffSession(await getSession(), ["ADMIN"]);
+  if (!auth.ok) return auth.response;
+  const schoolId = auth.schoolId;
 
   try {
     const { searchParams } = new URL(request.url);
@@ -21,6 +22,7 @@ export async function GET(request: NextRequest) {
     const role = searchParams.get("role") ?? undefined;
 
     const where = {
+      schoolId,
       deletedAt: null,
       ...(role
         ? { role: role as (typeof VALID_ROLES)[number] }
@@ -52,7 +54,6 @@ export async function GET(request: NextRequest) {
       prisma.user.count({ where }),
     ]);
 
-    // Strip passwordHash, expose registered boolean
     const safeData = data.map((u) => ({
       id: u.id,
       fullName: u.fullName,
@@ -78,10 +79,9 @@ export async function GET(request: NextRequest) {
 }
 
 export async function POST(request: NextRequest) {
-  const session = await getSession();
-  if (session?.role !== "ADMIN") {
-    return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
-  }
+  const auth = await requireActiveStaffSession(await getSession(), ["ADMIN"]);
+  if (!auth.ok) return auth.response;
+  const schoolId = auth.schoolId;
 
   try {
     const body = await request.json();
@@ -106,26 +106,77 @@ export async function POST(request: NextRequest) {
       );
     }
 
+    if (role === "TEACHER" || role === "HEADTEACHER") {
+      const [school, currentTeacherCount] = await Promise.all([
+        prisma.school.findUnique({
+          where: { id: schoolId },
+          select: { maxTeachers: true },
+        }),
+        prisma.user.count({
+          where: {
+            schoolId,
+            deletedAt: null,
+            role: { in: ["TEACHER", "HEADTEACHER"] },
+          },
+        }),
+      ]);
+      if (school) {
+        const quota = checkTenantQuota(
+          currentTeacherCount,
+          school.maxTeachers,
+          1,
+        );
+        if (!quota.ok) {
+          return NextResponse.json({ error: quota.reason }, { status: 403 });
+        }
+      }
+    }
+
+    const normalizedEmail = googleEmail.trim();
     const existing = await prisma.user.findFirst({
-      where: { googleEmail: googleEmail.trim(), deletedAt: null },
+      where: { googleEmail: { equals: normalizedEmail, mode: "insensitive" } },
     });
-    if (existing) {
+    if (existing && !existing.deletedAt) {
       return NextResponse.json(
         { error: "A user with this email already exists" },
         { status: 409 },
       );
     }
 
+    if (existing && existing.deletedAt && existing.schoolId === schoolId) {
+      const reactivated = await prisma.user.update({
+        where: { id: existing.id },
+        data: {
+          deletedAt: null,
+          fullName: fullName.trim(),
+          phone: phone.trim(),
+          googleEmail: normalizedEmail,
+          role: role as (typeof VALID_ROLES)[number],
+          passwordHash: null,
+          supabaseAuthId: null,
+        },
+      });
+      return NextResponse.json(omitPasswordHash(reactivated), { status: 201 });
+    }
+
+    if (existing && existing.deletedAt && existing.schoolId !== schoolId) {
+      return NextResponse.json(
+        { error: "This email belongs to another school account" },
+        { status: 409 },
+      );
+    }
+
     const created = await prisma.user.create({
       data: {
+        schoolId,
         fullName: fullName.trim(),
         phone: phone.trim(),
-        googleEmail: googleEmail.trim(),
+        googleEmail: normalizedEmail,
         role: role as (typeof VALID_ROLES)[number],
       },
     });
 
-    return NextResponse.json(created, { status: 201 });
+    return NextResponse.json(omitPasswordHash(created), { status: 201 });
   } catch (error) {
     console.error("POST /api/admin/teachers:", error);
     return NextResponse.json(

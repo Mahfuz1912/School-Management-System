@@ -1,16 +1,16 @@
 import { NextResponse } from "next/server";
 import { prisma } from "@/lib/db";
 import { getSession } from "@/lib/auth";
+import { requireActiveStaffSession } from "@/lib/tenant";
 
 export async function GET() {
-  const session = await getSession();
-  if (session?.role !== "TEACHER") {
-    return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
-  }
+  const auth = await requireActiveStaffSession(await getSession(), ["TEACHER"]);
+  if (!auth.ok) return auth.response;
+  const schoolId = auth.schoolId;
 
   try {
     const assignments = await prisma.teacherSubjectClass.findMany({
-      where: { teacherId: session.userId },
+      where: { teacherId: auth.session.userId, schoolId },
       select: { classId: true, subjectId: true, sectionId: true },
     });
 
@@ -21,7 +21,7 @@ export async function GET() {
     }
 
     const exams = await prisma.exam.findMany({
-      where: { classId: { in: classIds } },
+      where: { schoolId, classId: { in: classIds } },
       include: {
         class: true,
         examType: true,
@@ -34,12 +34,12 @@ export async function GET() {
 
     const subjectIds = [...new Set(assignments.map((a) => a.subjectId))];
     const subjects = await prisma.subject.findMany({
-      where: { id: { in: subjectIds } },
+      where: { schoolId, id: { in: subjectIds } },
     });
 
     const sectionIds = [...new Set(assignments.map((a) => a.sectionId))];
     const sections = await prisma.section.findMany({
-      where: { id: { in: sectionIds } },
+      where: { schoolId, id: { in: sectionIds }, deletedAt: null },
       select: { id: true, name: true },
     });
     const sectionMap = new Map(sections.map((s) => [s.id, s.name]));

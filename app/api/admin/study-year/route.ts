@@ -4,12 +4,13 @@ import { getSession } from "@/lib/auth";
 
 export async function GET() {
   const session = await getSession();
-  if (session?.role !== "ADMIN") {
+  if (session?.role !== "ADMIN" || !session.schoolId) {
     return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
   }
 
   try {
     const years = await prisma.studyYear.findMany({
+      where: { schoolId: session.schoolId },
       orderBy: { createdAt: "desc" },
     });
     return NextResponse.json(years);
@@ -24,9 +25,10 @@ export async function GET() {
 
 export async function POST(request: NextRequest) {
   const session = await getSession();
-  if (session?.role !== "ADMIN") {
+  if (session?.role !== "ADMIN" || !session.schoolId) {
     return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
   }
+  const schoolId = session.schoolId;
 
   try {
     const body = await request.json();
@@ -53,28 +55,35 @@ export async function POST(request: NextRequest) {
       );
     }
 
-    const created = await prisma.studyYear.create({
-      data: {
-        name,
-        startDate: start,
-        endDate: end,
-        isCurrent: !!activate,
-      },
+    const created = await prisma.$transaction(async (tx) => {
+      if (activate) {
+        await tx.studyYear.updateMany({
+          where: { schoolId },
+          data: { isCurrent: false },
+        });
+      }
+
+      const year = await tx.studyYear.create({
+        data: {
+          schoolId,
+          name,
+          startDate: start,
+          endDate: end,
+          isCurrent: !!activate,
+        },
+      });
+
+      if (activate) {
+        await tx.student.updateMany({
+          where: { schoolId, deletedAt: null },
+          data: { renewed: false },
+        });
+
+        await tx.teacherSubjectClass.deleteMany({ where: { schoolId } });
+      }
+
+      return year;
     });
-
-    if (activate) {
-      await prisma.studyYear.updateMany({
-        where: { id: { not: created.id } },
-        data: { isCurrent: false },
-      });
-
-      await prisma.student.updateMany({
-        where: { deletedAt: null },
-        data: { renewed: false },
-      });
-
-      await prisma.teacherSubjectClass.deleteMany({});
-    }
 
     return NextResponse.json(created, { status: 201 });
   } catch (error) {
@@ -88,9 +97,10 @@ export async function POST(request: NextRequest) {
 
 export async function PATCH(request: NextRequest) {
   const session = await getSession();
-  if (session?.role !== "ADMIN") {
+  if (session?.role !== "ADMIN" || !session.schoolId) {
     return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
   }
+  const schoolId = session.schoolId;
 
   try {
     const body = await request.json();
@@ -100,22 +110,35 @@ export async function PATCH(request: NextRequest) {
       return NextResponse.json({ error: "Invalid request" }, { status: 400 });
     }
 
-    await prisma.studyYear.updateMany({
-      where: {},
-      data: { isCurrent: false },
+    const targetYear = await prisma.studyYear.findFirst({
+      where: { id, schoolId },
+      select: { id: true },
     });
+    if (!targetYear) {
+      return NextResponse.json(
+        { error: "Study year not found" },
+        { status: 404 },
+      );
+    }
 
-    await prisma.studyYear.update({
-      where: { id },
-      data: { isCurrent: true },
+    await prisma.$transaction(async (tx) => {
+      await tx.studyYear.updateMany({
+        where: { schoolId },
+        data: { isCurrent: false },
+      });
+
+      await tx.studyYear.update({
+        where: { id: targetYear.id },
+        data: { isCurrent: true },
+      });
+
+      await tx.student.updateMany({
+        where: { schoolId, deletedAt: null },
+        data: { renewed: false },
+      });
+
+      await tx.teacherSubjectClass.deleteMany({ where: { schoolId } });
     });
-
-    await prisma.student.updateMany({
-      where: { deletedAt: null },
-      data: { renewed: false },
-    });
-
-    await prisma.teacherSubjectClass.deleteMany({});
 
     return NextResponse.json({ success: true });
   } catch (error) {
@@ -127,11 +150,9 @@ export async function PATCH(request: NextRequest) {
   }
 }
 
-export async function DELETE(
-  request: NextRequest,
-) {
+export async function DELETE(request: NextRequest) {
   const session = await getSession();
-  if (session?.role !== "ADMIN") {
+  if (session?.role !== "ADMIN" || !session.schoolId) {
     return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
   }
 
@@ -143,7 +164,9 @@ export async function DELETE(
       return NextResponse.json({ error: "ID is required" }, { status: 400 });
     }
 
-    const year = await prisma.studyYear.findUnique({ where: { id } });
+    const year = await prisma.studyYear.findFirst({
+      where: { id, schoolId: session.schoolId },
+    });
     if (!year) {
       return NextResponse.json(
         { error: "Study year not found" },
@@ -158,7 +181,7 @@ export async function DELETE(
       );
     }
 
-    await prisma.studyYear.delete({ where: { id } });
+    await prisma.studyYear.delete({ where: { id: year.id } });
 
     return NextResponse.json({ success: true });
   } catch (error) {

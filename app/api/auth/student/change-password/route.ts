@@ -5,23 +5,20 @@ import {
   getDashboardPath,
   type SessionPayload,
 } from "@/lib/auth";
+import { isSchoolAccessible } from "@/lib/tenant";
+import { checkRateLimitDistributed, getClientIp } from "@/lib/utils";
 import bcrypt from "bcryptjs";
 import { z } from "zod";
 
 // ──────────────────────────────────────────────────────────────
 // POST /api/auth/student/change-password
 //
-// Forced password change on first login.
-//
-// Flow:
-//   1. Student logs in with ID + initial password (their ID number).
-//   2. Client receives { mustChangePassword: true, studentId }.
-//   3. Client shows the change-password form and calls this route.
-//   4. This route verifies the OLD password, sets the new one,
-//      flips mustChangePassword to false, and issues a session.
-//
-// The new password must be different from the student ID number.
+// Forced password change on first login, with lockout protection
+// matching /api/auth/student/login.
 // ──────────────────────────────────────────────────────────────
+
+const LOCKOUT_THRESHOLD = 5;
+const LOCKOUT_DURATION_MS = 30 * 60 * 1000;
 
 const bodySchema = z
   .object({
@@ -42,6 +39,14 @@ const bodySchema = z
 
 export async function POST(req: NextRequest) {
   try {
+    const ip = getClientIp(req);
+    if (!(await checkRateLimitDistributed(`student-change-pw:${ip}`, 20, 10 * 60 * 1000))) {
+      return NextResponse.json(
+        { error: "Too many attempts. Please wait a few minutes." },
+        { status: 429 },
+      );
+    }
+
     const body = await req.json();
     const parsed = bodySchema.safeParse(body);
     if (!parsed.success) {
@@ -60,36 +65,74 @@ export async function POST(req: NextRequest) {
         studentIdNumber,
         deletedAt: null,
       },
+      include: {
+        school: { select: { slug: true, status: true, trialEndsAt: true } },
+      },
     });
 
     if (!student) {
       return NextResponse.json({ error: "Student not found" }, { status: 404 });
     }
 
+    const access = isSchoolAccessible(student.school);
+    if (!access.ok) {
+      return NextResponse.json({ error: access.reason }, { status: 403 });
+    }
+
+    if (student.lockedUntil && student.lockedUntil > new Date()) {
+      const remainingMs = student.lockedUntil.getTime() - Date.now();
+      const remainingMin = Math.ceil(remainingMs / 60000);
+      return NextResponse.json(
+        {
+          error: `Account is locked. Try again in ${remainingMin} minute(s).`,
+          locked: true,
+        },
+        { status: 423 },
+      );
+    }
+
     // Verify old password
     const valid = await bcrypt.compare(oldPassword, student.passwordHash);
     if (!valid) {
+      const newAttempts = student.failedLoginAttempts + 1;
+      const updateData: {
+        failedLoginAttempts: number;
+        lockedUntil?: Date;
+      } = { failedLoginAttempts: newAttempts };
+
+      if (newAttempts >= LOCKOUT_THRESHOLD) {
+        updateData.lockedUntil = new Date(Date.now() + LOCKOUT_DURATION_MS);
+      }
+
+      await prisma.student.update({
+        where: { id: student.id },
+        data: updateData,
+      });
+
       return NextResponse.json(
         { error: "Current password is incorrect" },
         { status: 401 },
       );
     }
 
-    // Hash new password and update
+    // Hash new password, update, and reset failed attempts
     const newHash = await bcrypt.hash(newPassword, 12);
     await prisma.student.update({
       where: { id: student.id },
       data: {
         passwordHash: newHash,
         mustChangePassword: false,
+        failedLoginAttempts: 0,
+        lockedUntil: null,
       },
     });
 
-    // Issue session now that password has been changed
     const session: SessionPayload = {
       userId: student.id,
       role: "STUDENT",
       authType: "student",
+      schoolId: student.schoolId,
+      schoolSlug: student.school.slug,
     };
     await createSessionCookie(session);
 

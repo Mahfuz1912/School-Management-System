@@ -7,7 +7,7 @@ export async function PUT(
   { params }: { params: Promise<{ id: string }> },
 ) {
   const session = await getSession();
-  if (session?.role !== "ADMIN") {
+  if (session?.role !== "ADMIN" || !session.schoolId) {
     return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
   }
 
@@ -32,8 +32,16 @@ export async function PUT(
       );
     }
 
+    const existing = await prisma.carouselSlide.findFirst({
+      where: { id, schoolId: session.schoolId },
+      select: { id: true },
+    });
+    if (!existing) {
+      return NextResponse.json({ error: "Slide not found" }, { status: 404 });
+    }
+
     const updated = await prisma.carouselSlide.update({
-      where: { id },
+      where: { id: existing.id },
       data,
     });
 
@@ -52,13 +60,18 @@ export async function DELETE(
   { params }: { params: Promise<{ id: string }> },
 ) {
   const session = await getSession();
-  if (session?.role !== "ADMIN") {
+  if (session?.role !== "ADMIN" || !session.schoolId) {
     return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
   }
 
   try {
     const { id } = await params;
-    await prisma.carouselSlide.delete({ where: { id } });
+    const result = await prisma.carouselSlide.deleteMany({
+      where: { id, schoolId: session.schoolId },
+    });
+    if (result.count === 0) {
+      return NextResponse.json({ error: "Slide not found" }, { status: 404 });
+    }
     return NextResponse.json({ success: true });
   } catch (error) {
     console.error("DELETE /api/admin/carousel/[id]:", error);

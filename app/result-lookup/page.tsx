@@ -1,6 +1,8 @@
 "use client";
 
-import { useState, useEffect } from "react";
+import { useState, useEffect, Suspense } from "react";
+import Link from "next/link";
+import { useSearchParams } from "next/navigation";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -27,6 +29,7 @@ import {
   GraduationCap,
   TrendingUp,
   TrendingDown,
+  Building2,
 } from "lucide-react";
 
 interface ClassOption {
@@ -40,6 +43,8 @@ interface SubjectMark {
   marksObtained: number;
   totalMarks: number;
   percentage: number;
+  grade?: string;
+  gpaPoints?: number | null;
 }
 
 interface ExamData {
@@ -51,6 +56,9 @@ interface ExamData {
   totalObtained: number;
   totalPossible: number;
   overallPercentage: number;
+  overallGrade?: string;
+  overallGpa?: number | null;
+  gradeSystemType?: string;
 }
 
 interface StudentResults {
@@ -64,25 +72,38 @@ interface StudentResults {
   attendance: { present: number; absent: number; late: number; total: number };
 }
 
-function getGrade(pct: number): string {
-  if (pct >= 90) return "A+";
-  if (pct >= 80) return "A";
-  if (pct >= 70) return "B+";
-  if (pct >= 60) return "B";
-  if (pct >= 50) return "C+";
-  if (pct >= 40) return "C";
-  if (pct >= 33) return "D";
-  return "F";
-}
-
-function getGradeColor(pct: number): string {
+function getGradeColor(grade: string | undefined, pct: number): string {
+  if (grade === "F") return "bg-red-100 text-red-800 dark:bg-red-900 dark:text-red-200";
   if (pct >= 80) return "bg-emerald-100 text-emerald-800 dark:bg-emerald-900 dark:text-emerald-200";
   if (pct >= 60) return "bg-blue-100 text-blue-800 dark:bg-blue-900 dark:text-blue-200";
-  if (pct >= 40) return "bg-yellow-100 text-yellow-800 dark:bg-yellow-900 dark:text-yellow-200";
+  if (pct >= 33) return "bg-yellow-100 text-yellow-800 dark:bg-yellow-900 dark:text-yellow-200";
   return "bg-red-100 text-red-800 dark:bg-red-900 dark:text-red-200";
 }
 
+interface SchoolOption {
+  id: string;
+  slug: string;
+  name: string;
+  eiin: string;
+}
+
 export default function ResultLookupPage() {
+  return (
+    <Suspense>
+      <ResultLookupContent />
+    </Suspense>
+  );
+}
+
+function ResultLookupContent() {
+  const searchParams = useSearchParams();
+  const initialSlug = (searchParams.get("school") ?? "").trim().toLowerCase();
+  const isLockedToSchool = Boolean(initialSlug);
+
+  const [schools, setSchools] = useState<SchoolOption[]>([]);
+  const [lockedSchool, setLockedSchool] = useState<SchoolOption | null>(null);
+  const [selectedSlug, setSelectedSlug] = useState("");
+  const effectiveSlug = isLockedToSchool ? initialSlug : selectedSlug;
   const [showResults, setShowResults] = useState(false);
   const [phone, setPhone] = useState("");
   const [studentId, setStudentId] = useState("");
@@ -97,15 +118,50 @@ export default function ResultLookupPage() {
   const sections = selectedClass?.sections ?? [];
 
   useEffect(() => {
-    fetch("/api/public/classes")
+    if (isLockedToSchool) {
+      fetch(`/api/public/school?slug=${encodeURIComponent(initialSlug)}`)
+        .then((r) => r.json())
+        .then((data) => {
+          if (data && data.slug) {
+            setLockedSchool({
+              id: data.id,
+              slug: data.slug,
+              name: data.name,
+              eiin: data.eiin,
+            });
+            setError("");
+          } else {
+            setLockedSchool(null);
+            setError("School not found.");
+          }
+        })
+        .catch(() => {});
+      return;
+    }
+
+    fetch("/api/public/school")
+      .then((r) => r.json())
+      .then((data) => {
+        const list: SchoolOption[] = data?.schools ?? [];
+        setSchools(list);
+        if (list.length === 1) {
+          setSelectedSlug(list[0].slug);
+        }
+      })
+      .catch(() => {});
+  }, [initialSlug, isLockedToSchool]);
+
+  useEffect(() => {
+    if (!effectiveSlug) return;
+    fetch(`/api/public/classes?slug=${encodeURIComponent(effectiveSlug)}`)
       .then((r) => r.json())
       .then((data) => setClassOptions(data.classes ?? []))
       .catch(() => {});
-  }, []);
+  }, [effectiveSlug]);
 
   const handleSearch = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!phone.trim() || !studentId.trim() || !selectedClassId || !selectedSectionId) return;
+    if (!effectiveSlug || !phone.trim() || !studentId.trim() || !selectedClassId || !selectedSectionId) return;
     setError("");
     setLoading(true);
     try {
@@ -113,6 +169,7 @@ export default function ResultLookupPage() {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
+          schoolSlug: effectiveSlug,
           phone: phone.trim(),
           studentId: studentId.trim(),
           classId: selectedClassId,
@@ -136,11 +193,28 @@ export default function ResultLookupPage() {
   return (
     <div className="min-h-screen bg-gradient-to-br from-slate-50 to-slate-100 dark:from-slate-900 dark:to-slate-950">
       <div className="mx-auto max-w-2xl px-4 py-8">
+        {isLockedToSchool && (
+          <div className="mb-4">
+            <Button variant="ghost" size="sm" asChild>
+              <Link href={`/${encodeURIComponent(initialSlug)}`}>
+                <ArrowLeft className="mr-1.5 size-4" />
+                Back to School Portal
+              </Link>
+            </Button>
+          </div>
+        )}
+
         {/* Header */}
         <div className="mb-8 text-center">
-          <h1 className="text-2xl font-bold">School Result Portal</h1>
+          <h1 className="text-2xl font-bold">
+            {isLockedToSchool && lockedSchool
+              ? `${lockedSchool.name} — Result Portal`
+              : "School Result Portal"}
+          </h1>
           <p className="text-muted-foreground mt-1 text-sm">
-            View student results and attendance
+            {isLockedToSchool && lockedSchool
+              ? `EIIN: ${lockedSchool.eiin} · View student results and attendance`
+              : "View student results and attendance"}
           </p>
         </div>
 
@@ -161,6 +235,40 @@ export default function ResultLookupPage() {
             </CardHeader>
             <CardContent>
               <form onSubmit={handleSearch} className="space-y-4">
+                <div>
+                  <Label className="text-xs">School</Label>
+                  {isLockedToSchool ? (
+                    <div className="bg-muted/50 border-border mt-1 flex items-center gap-2 rounded-md border px-3 py-2 text-sm font-medium">
+                      <Building2 className="text-primary size-4 shrink-0" />
+                      <span>
+                        {lockedSchool
+                          ? `${lockedSchool.name} (EIIN: ${lockedSchool.eiin})`
+                          : initialSlug}
+                      </span>
+                    </div>
+                  ) : (
+                    <Select
+                      value={effectiveSlug}
+                      onValueChange={(v) => {
+                        setSelectedSlug(v);
+                        setSelectedClassId("");
+                        setSelectedSectionId("");
+                      }}
+                    >
+                      <SelectTrigger className="mt-1">
+                        <SelectValue placeholder="Select school" />
+                      </SelectTrigger>
+                      <SelectContent>
+                        {schools.map((sc) => (
+                          <SelectItem key={sc.id} value={sc.slug}>
+                            {sc.name} (EIIN: {sc.eiin})
+                          </SelectItem>
+                        ))}
+                      </SelectContent>
+                    </Select>
+                  )}
+                </div>
+
                 <div>
                   <Label htmlFor="phone" className="text-xs">
                     Guardian Phone Number
@@ -343,9 +451,17 @@ export default function ResultLookupPage() {
                           </Badge>
                         )}
                       </div>
-                      <Badge className={getGradeColor(exam.overallPercentage)}>
-                        {getGrade(exam.overallPercentage)} —{" "}
-                        {exam.overallPercentage}%
+                      <Badge
+                        className={getGradeColor(
+                          exam.overallGrade,
+                          exam.overallPercentage,
+                        )}
+                      >
+                        {exam.overallGrade ?? "—"}
+                        {exam.overallGpa !== null && exam.overallGpa !== undefined
+                          ? ` (${exam.gradeSystemType ?? "GPA"}: ${exam.overallGpa.toFixed(2)})`
+                          : ""}{" "}
+                        — {exam.overallPercentage}%
                       </Badge>
                     </div>
                   </CardHeader>
@@ -381,9 +497,9 @@ export default function ResultLookupPage() {
                             <TableCell className="text-right">
                               <Badge
                                 variant="secondary"
-                                className={`text-xs ${getGradeColor(sub.percentage)}`}
+                                className={`text-xs ${getGradeColor(sub.grade, sub.percentage)}`}
                               >
-                                {getGrade(sub.percentage)}
+                                {sub.grade ?? "—"}
                               </Badge>
                             </TableCell>
                           </TableRow>
@@ -399,10 +515,11 @@ export default function ResultLookupPage() {
                           <TableCell className="text-right">
                             <Badge
                               className={getGradeColor(
+                                exam.overallGrade,
                                 exam.overallPercentage,
                               )}
                             >
-                              {getGrade(exam.overallPercentage)}
+                              {exam.overallGrade ?? "—"}
                             </Badge>
                           </TableCell>
                         </TableRow>

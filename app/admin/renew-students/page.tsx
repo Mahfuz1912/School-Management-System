@@ -1,6 +1,7 @@
 "use client";
 
 import { useState, useEffect } from "react";
+import Link from "next/link";
 import { toast } from "sonner";
 import { UserCheck } from "lucide-react";
 import { Input } from "@/components/ui/input";
@@ -81,6 +82,12 @@ export default function RenewStudentsPage() {
   const [renewClassId, setRenewClassId] = useState("");
   const [renewSectionId, setRenewSectionId] = useState("");
   const [saving, setSaving] = useState(false);
+  const [refreshKey, setRefreshKey] = useState(0);
+
+  const [bulkOpen, setBulkOpen] = useState(false);
+  const [bulkFromClassId, setBulkFromClassId] = useState("");
+  const [bulkToClassId, setBulkToClassId] = useState("");
+  const [bulkToSectionId, setBulkToSectionId] = useState("");
 
   useEffect(() => {
     let cancelled = false;
@@ -140,10 +147,13 @@ export default function RenewStudentsPage() {
     return () => {
       cancelled = true;
     };
-  }, [page, search, filterClassId]);
+  }, [page, search, filterClassId, refreshKey]);
 
   const renewSections = sections.filter(
     (s) => !renewClassId || s.classId === renewClassId,
+  );
+  const bulkToSections = sections.filter(
+    (s) => !bulkToClassId || s.classId === bulkToClassId,
   );
 
   const handleLookup = async () => {
@@ -205,8 +215,40 @@ export default function RenewStudentsPage() {
       setFoundStudent(null);
       setRenewClassId("");
       setRenewSectionId("");
+      setRefreshKey((k) => k + 1);
     } catch (e) {
       toast.error(e instanceof Error ? e.message : "Failed to renew student");
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const handleBulkPromote = async () => {
+    if (!bulkFromClassId || !bulkToClassId || !bulkToSectionId) {
+      toast.error("Select source class, target class, and target section");
+      return;
+    }
+    setSaving(true);
+    try {
+      const res = await fetch("/api/admin/students/renew", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          fromClassId: bulkFromClassId,
+          newClassId: bulkToClassId,
+          newSectionId: bulkToSectionId,
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || "Bulk promotion failed");
+      toast.success(`Renewed / promoted ${data.renewedCount} student(s)`);
+      setBulkOpen(false);
+      setBulkFromClassId("");
+      setBulkToClassId("");
+      setBulkToSectionId("");
+      setRefreshKey((k) => k + 1);
+    } catch (e) {
+      toast.error(e instanceof Error ? e.message : "Failed to promote class");
     } finally {
       setSaving(false);
     }
@@ -243,9 +285,9 @@ export default function RenewStudentsPage() {
       {!currentYear && (
         <div className="rounded-md border border-amber-200 bg-amber-50 p-3 text-sm text-amber-800">
           No active study year. Go to{" "}
-          <a href="/admin/study-year" className="font-medium underline">
+          <Link href="/admin/study-year" className="font-medium underline">
             Study Year Setup
-          </a>{" "}
+          </Link>{" "}
           to activate one first.
         </div>
       )}
@@ -286,6 +328,17 @@ export default function RenewStudentsPage() {
         >
           <UserCheck className="mr-1 size-4" />
           Renew Student
+        </Button>
+        <Button
+          variant="outline"
+          onClick={() => {
+            setBulkFromClassId("");
+            setBulkToClassId("");
+            setBulkToSectionId("");
+            setBulkOpen(true);
+          }}
+        >
+          Bulk Promote Class
         </Button>
       </div>
 
@@ -474,6 +527,69 @@ export default function RenewStudentsPage() {
                 {saving ? "Renewing..." : "Confirm Renew"}
               </Button>
             )}
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
+      {/* Bulk Promote Class Modal */}
+      <Dialog open={bulkOpen} onOpenChange={setBulkOpen}>
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle>Bulk Promote Unrenewed Class</DialogTitle>
+          </DialogHeader>
+          <div className="space-y-3">
+            <p className="text-muted-foreground text-xs">
+              Promotes all unrenewed students from the selected source class into
+              the target class and section for the current study year.
+            </p>
+            <select
+              value={bulkFromClassId}
+              onChange={(e) => setBulkFromClassId(e.target.value)}
+              className="border-input bg-background w-full rounded-md border px-3 py-2 text-sm"
+            >
+              <option value="">From Class (Unrenewed)</option>
+              {classes.map((cls) => (
+                <option key={cls.id} value={cls.id}>
+                  {cls.name}
+                </option>
+              ))}
+            </select>
+            <select
+              value={bulkToClassId}
+              onChange={(e) => {
+                setBulkToClassId(e.target.value);
+                setBulkToSectionId("");
+              }}
+              className="border-input bg-background w-full rounded-md border px-3 py-2 text-sm"
+            >
+              <option value="">To Next Class</option>
+              {classes.map((cls) => (
+                <option key={cls.id} value={cls.id}>
+                  {cls.name}
+                </option>
+              ))}
+            </select>
+            <select
+              value={bulkToSectionId}
+              onChange={(e) => setBulkToSectionId(e.target.value)}
+              disabled={!bulkToClassId}
+              className="border-input bg-background w-full rounded-md border px-3 py-2 text-sm disabled:opacity-50"
+            >
+              <option value="">To Section</option>
+              {bulkToSections.map((sec) => (
+                <option key={sec.id} value={sec.id}>
+                  {sec.name}
+                </option>
+              ))}
+            </select>
+          </div>
+          <DialogFooter>
+            <Button variant="outline" onClick={() => setBulkOpen(false)}>
+              Cancel
+            </Button>
+            <Button onClick={handleBulkPromote} disabled={saving}>
+              {saving ? "Promoting..." : "Confirm Bulk Promote"}
+            </Button>
           </DialogFooter>
         </DialogContent>
       </Dialog>

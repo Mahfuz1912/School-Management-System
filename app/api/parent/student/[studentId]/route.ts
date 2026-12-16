@@ -1,6 +1,50 @@
 import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/db";
-import { getSupabaseAdmin } from "@/lib/supabaseClient";
+import {
+  getAuthenticatedParentPhone,
+  getPhoneVariants,
+} from "@/lib/parent-auth";
+import {
+  selectPreferredGradeSystem,
+  summarizeExamSubjects,
+} from "@/lib/grading";
+
+const DAYS = [
+  "Sunday",
+  "Monday",
+  "Tuesday",
+  "Wednesday",
+  "Thursday",
+  "Friday",
+  "Saturday",
+];
+
+function parseMonthBounds(monthParam: string | null) {
+  const now = new Date();
+  let targetYear = now.getUTCFullYear();
+  let targetMonth = now.getUTCMonth();
+
+  if (monthParam && /^\d{4}-\d{2}$/.test(monthParam)) {
+    const [yStr, mStr] = monthParam.split("-");
+    const parsedY = parseInt(yStr, 10);
+    const parsedM = parseInt(mStr, 10) - 1;
+    if (
+      !Number.isNaN(parsedY) &&
+      !Number.isNaN(parsedM) &&
+      parsedM >= 0 &&
+      parsedM <= 11
+    ) {
+      targetYear = parsedY;
+      targetMonth = parsedM;
+    }
+  }
+
+  return {
+    monthKey: `${targetYear}-${String(targetMonth + 1).padStart(2, "0")}`,
+    startDate: new Date(Date.UTC(targetYear, targetMonth, 1)),
+    endDate: new Date(Date.UTC(targetYear, targetMonth + 1, 0)),
+  };
+}
 
 export async function GET(
   request: NextRequest,
@@ -9,32 +53,33 @@ export async function GET(
   try {
     const { studentId } = await params;
 
-    const authHeader = request.headers.get("authorization");
-    if (!authHeader?.startsWith("Bearer ")) {
+    const phone = await getAuthenticatedParentPhone(request);
+    if (!phone) {
       return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
     }
 
-    const token = authHeader.slice(7);
-    const supabase = getSupabaseAdmin();
-    const {
-      data: { user },
-      error,
-    } = await supabase.auth.getUser(token);
-
-    if (error || !user?.phone) {
-      return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
-    }
+    const phoneVariants = getPhoneVariants(phone);
 
     const student = await prisma.student.findFirst({
       where: {
         id: studentId,
         deletedAt: null,
-        guardianPhoneNumber: user.phone,
+        guardianPhoneNumber: { in: phoneVariants },
       },
       select: {
         id: true,
+        schoolId: true,
         studentIdNumber: true,
         fullName: true,
+        photoUrl: true,
+        fatherName: true,
+        motherName: true,
+        bloodGroup: true,
+        guardianPhoneNumber: true,
+        admissionYear: true,
+        classId: true,
+        sectionId: true,
+        school: { select: { name: true, eiin: true, address: true, slug: true } },
         class: { select: { name: true } },
         section: { select: { name: true } },
       },
@@ -47,11 +92,58 @@ export async function GET(
       );
     }
 
-    const examMarks = await prisma.examMark.findMany({
-      where: { studentId: student.id },
-      include: { subject: true, exam: true },
-      orderBy: { exam: { date: "desc" } },
-    });
+    const monthParam = request.nextUrl.searchParams.get("month");
+    const { monthKey, startDate, endDate } = parseMonthBounds(monthParam);
+
+    const [
+      examMarks,
+      gradeSystems,
+      allFeeInvoices,
+      attendanceRecords,
+      routines,
+    ] = await Promise.all([
+      prisma.examMark.findMany({
+        where: {
+          schoolId: student.schoolId,
+          studentId: student.id,
+          exam: { isPublished: true },
+        },
+        include: { subject: true, exam: true },
+        orderBy: { exam: { date: "desc" } },
+      }),
+      prisma.gradeSystem.findMany({
+        where: { schoolId: student.schoolId },
+        include: { rules: { orderBy: { minMarks: "desc" } } },
+      }),
+      prisma.feeInvoice.findMany({
+        where: { schoolId: student.schoolId, studentId: student.id },
+        orderBy: [{ status: "asc" }, { dueDate: "desc" }],
+      }),
+      prisma.attendance.findMany({
+        where: {
+          schoolId: student.schoolId,
+          studentId: student.id,
+          date: { gte: startDate, lte: endDate },
+        },
+        orderBy: { date: "desc" },
+        select: { date: true, status: true },
+      }),
+      prisma.classRoutine.findMany({
+        where: {
+          schoolId: student.schoolId,
+          classId: student.classId,
+          sectionId: student.sectionId,
+        },
+        include: {
+          subject: { select: { name: true } },
+          teacher: { select: { fullName: true, googleEmail: true } },
+        },
+        orderBy: [{ dayOfWeek: "asc" }, { startTime: "asc" }],
+      }),
+    ]);
+    const school = student.school;
+
+    const activeGradeSystem = selectPreferredGradeSystem(gradeSystems);
 
     const examMap = new Map<
       string,
@@ -63,11 +155,7 @@ export async function GET(
           subjectName: string;
           marksObtained: number;
           totalMarks: number;
-          percentage: number;
         }[];
-        totalObtained: number;
-        totalPossible: number;
-        overallPercentage: number;
       }
     >();
 
@@ -77,42 +165,23 @@ export async function GET(
         examName: mark.exam.name,
         examDate: mark.exam.date,
         subjects: [],
-        totalObtained: 0,
-        totalPossible: 0,
-        overallPercentage: 0,
       };
-      const pct =
-        mark.totalMarks > 0
-          ? Math.round((mark.marksObtained / mark.totalMarks) * 10000) / 100
-          : 0;
       existing.subjects.push({
         subjectName: mark.subject.name,
         marksObtained: mark.marksObtained,
         totalMarks: mark.totalMarks,
-        percentage: pct,
       });
-      existing.totalObtained += mark.marksObtained;
-      existing.totalPossible += mark.totalMarks;
       examMap.set(mark.examId, existing);
     }
 
-    const exams = Array.from(examMap.values()).map((e) => ({
-      ...e,
-      overallPercentage:
-        e.totalPossible > 0
-          ? Math.round((e.totalObtained / e.totalPossible) * 10000) / 100
-          : 0,
-    }));
-
-    const now = new Date();
-    const startDate = new Date(now.getFullYear(), now.getMonth(), 1);
-    const endDate = new Date(now.getFullYear(), now.getMonth() + 1, 0);
-
-    const attendanceRecords = await prisma.attendance.findMany({
-      where: {
-        studentId: student.id,
-        date: { gte: startDate, lte: endDate },
-      },
+    const exams = Array.from(examMap.values()).map((e) => {
+      const summary = summarizeExamSubjects(e.subjects, activeGradeSystem);
+      return {
+        examId: e.examId,
+        examName: e.examName,
+        examDate: e.examDate,
+        ...summary,
+      };
     });
 
     const present = attendanceRecords.filter(
@@ -122,26 +191,69 @@ export async function GET(
       (r) => r.status === "ABSENT",
     ).length;
     const late = attendanceRecords.filter((r) => r.status === "LATE").length;
+    const total = present + absent + late;
+    const rate = total > 0 ? Math.round(((present + late) / total) * 100) : null;
+
+    const totalPaid = allFeeInvoices
+      .filter((f) => f.status === "PAID")
+      .reduce((s, f) => s + f.amount, 0);
+    const totalPending = allFeeInvoices
+      .filter((f) => f.status === "PENDING")
+      .reduce((s, f) => s + f.amount, 0);
+
+    const routine = DAYS.map((day, dayOfWeek) => ({
+      day,
+      dayOfWeek,
+      periods: routines
+        .filter((r) => r.dayOfWeek === dayOfWeek)
+        .map((r) => ({
+          id: r.id,
+          startTime: r.startTime,
+          endTime: r.endTime,
+          subject: r.subject.name,
+          teacher: r.teacher.fullName || r.teacher.googleEmail || "—",
+        })),
+    }));
 
     return NextResponse.json({
       student: {
+        id: student.id,
         studentIdNumber: student.studentIdNumber,
         fullName: student.fullName,
+        photoUrl: student.photoUrl,
+        fatherName: student.fatherName,
+        motherName: student.motherName,
+        bloodGroup: student.bloodGroup,
+        guardianPhoneNumber: student.guardianPhoneNumber,
+        admissionYear: student.admissionYear,
         className: student.class.name,
         sectionName: student.section.name,
       },
+      school,
       exams,
       attendance: {
+        month: monthKey,
         present,
         absent,
         late,
-        total: present + absent + late,
+        total,
+        rate,
+        records: attendanceRecords.map((r) => ({
+          date: r.date,
+          status: r.status,
+        })),
       },
+      fees: {
+        totalPaid,
+        totalPending,
+        invoices: allFeeInvoices.slice(0, 50),
+      },
+      routine,
     });
   } catch (error) {
     console.error("GET /api/parent/student/[studentId]:", error);
     return NextResponse.json(
-      { error: "Failed to fetch results" },
+      { error: "Failed to fetch student details" },
       { status: 500 },
     );
   }

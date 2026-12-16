@@ -1,15 +1,14 @@
 import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/db";
+import { verifySupabaseBearerToken } from "@/lib/supabaseClient";
+import { checkRateLimitDistributed, getClientIp } from "@/lib/utils";
 import { z } from "zod";
 
 // ──────────────────────────────────────────────────────────────
 // POST /api/auth/staff/verify-email
 //
-// Step 1 of staff registration: verify that the email belongs
-// to a Headteacher/Teacher who hasn't registered yet.
-//
-// Body: { email }
-// Returns: { verified, email, role, fullName } or error
+// Step 1 of staff registration: verify that the authenticated
+// Supabase user's email belongs to an unregistered Headteacher/Teacher.
 // ──────────────────────────────────────────────────────────────
 
 const bodySchema = z.object({
@@ -18,6 +17,26 @@ const bodySchema = z.object({
 
 export async function POST(req: NextRequest) {
   try {
+    const ip = getClientIp(req);
+    if (!(await checkRateLimitDistributed(`staff-verify-email:${ip}`, 20, 10 * 60 * 1000))) {
+      return NextResponse.json(
+        { error: "Too many verification attempts. Please try again shortly." },
+        { status: 429 },
+      );
+    }
+
+    const { user: verifiedUser, error: authError } =
+      await verifySupabaseBearerToken(req);
+    if (authError || !verifiedUser?.email) {
+      return NextResponse.json(
+        {
+          error:
+            "Please verify your email ownership first (Google Sign-In or Email OTP).",
+        },
+        { status: 401 },
+      );
+    }
+
     const body = await req.json();
     const parsed = bodySchema.safeParse(body);
     if (!parsed.success) {
@@ -28,14 +47,21 @@ export async function POST(req: NextRequest) {
     }
 
     const { email } = parsed.data;
+    if (verifiedUser.email.toLowerCase() !== email.toLowerCase()) {
+      return NextResponse.json(
+        { error: "Verified account email does not match the submitted email." },
+        { status: 403 },
+      );
+    }
 
-    const user = await prisma.user.findUnique({
-      where: { googleEmail: email },
+    const user = await prisma.user.findFirst({
+      where: { googleEmail: { equals: email, mode: "insensitive" } },
       select: {
         role: true,
         passwordHash: true,
         deletedAt: true,
         fullName: true,
+        googleEmail: true,
       },
     });
 
@@ -49,7 +75,7 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    if (user.role === "ADMIN") {
+    if (user.role === "ADMIN" || user.role === "SUPER_ADMIN") {
       return NextResponse.json(
         { error: "Admin accounts cannot register via this page." },
         { status: 403 },
@@ -68,7 +94,7 @@ export async function POST(req: NextRequest) {
 
     return NextResponse.json({
       verified: true,
-      email,
+      email: user.googleEmail ?? email,
       role: user.role,
       fullName: user.fullName,
     });

@@ -1,27 +1,28 @@
 import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/db";
 import { getSession } from "@/lib/auth";
+import { getTodayUtcDate } from "@/lib/utils";
 
 export async function GET(request: NextRequest) {
   const session = await getSession();
-  if (session?.role !== "HEADTEACHER") {
+  if (session?.role !== "HEADTEACHER" || !session.schoolId) {
     return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
   }
+  const schoolId = session.schoolId;
 
   try {
     const { searchParams } = new URL(request.url);
     const daysParam = parseInt(searchParams.get("days") ?? "30", 10);
     const days = Math.min(365, Math.max(1, daysParam));
 
-    const now = new Date();
-    const today = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+    const today = getTodayUtcDate();
     const startDate = new Date(today);
-    startDate.setDate(startDate.getDate() - days + 1);
+    startDate.setUTCDate(startDate.getUTCDate() - days + 1);
 
     // 1. Today's stats (from Attendance table)
     const todayStatsRaw = await prisma.attendance.groupBy({
       by: ["status"],
-      where: { date: today },
+      where: { schoolId, date: today },
       _count: { id: true },
     });
 
@@ -35,13 +36,13 @@ export async function GET(request: NextRequest) {
 
     // 2. Total enrolled students (non-deleted)
     const totalStudents = await prisma.student.count({
-      where: { deletedAt: null },
+      where: { schoolId, deletedAt: null },
     });
 
     // 3. Teacher attendance today
     const teacherTodayRaw = await prisma.teacherAttendance.groupBy({
       by: ["status"],
-      where: { date: today },
+      where: { schoolId, date: today },
       _count: { id: true },
     });
 
@@ -53,13 +54,17 @@ export async function GET(request: NextRequest) {
       teacherTodayRaw.find((s) => s.status === "LATE")?._count.id ?? 0;
 
     const totalTeachers = await prisma.user.count({
-      where: { role: { in: ["TEACHER", "HEADTEACHER"] }, deletedAt: null },
+      where: {
+        schoolId,
+        role: { in: ["TEACHER", "HEADTEACHER"] },
+        deletedAt: null,
+      },
     });
 
     // 4. Daily attendance trend over the selected period
     const dailyRecords = await prisma.attendance.groupBy({
       by: ["date", "status"],
-      where: { date: { gte: startDate, lte: today } },
+      where: { schoolId, date: { gte: startDate, lte: today } },
       _count: { id: true },
     });
 

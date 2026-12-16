@@ -4,9 +4,10 @@ import { getSession } from "@/lib/auth";
 
 export async function GET(request: NextRequest) {
   const session = await getSession();
-  if (session?.role !== "ADMIN") {
+  if (session?.role !== "ADMIN" || !session.schoolId) {
     return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
   }
+  const schoolId = session.schoolId;
 
   try {
     const { searchParams } = new URL(request.url);
@@ -15,6 +16,7 @@ export async function GET(request: NextRequest) {
     const search = searchParams.get("search") ?? undefined;
 
     const where = {
+      schoolId,
       ...(classId && { classId }),
       ...(sectionId && { sectionId }),
       ...(search && {
@@ -47,9 +49,10 @@ export async function GET(request: NextRequest) {
 
 export async function POST(request: NextRequest) {
   const session = await getSession();
-  if (session?.role !== "ADMIN") {
+  if (session?.role !== "ADMIN" || !session.schoolId) {
     return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
   }
+  const schoolId = session.schoolId;
 
   try {
     const body = await request.json();
@@ -63,6 +66,28 @@ export async function POST(request: NextRequest) {
     if (!teacherId || !subjectId || !classId || !sectionId) {
       return NextResponse.json(
         { error: "Teacher, subject, class, and section are required" },
+        { status: 400 },
+      );
+    }
+
+    const [teacher, subject, section] = await Promise.all([
+      prisma.user.findFirst({
+        where: { id: teacherId, schoolId, deletedAt: null },
+        select: { id: true },
+      }),
+      prisma.subject.findFirst({
+        where: { id: subjectId, classId, schoolId },
+        select: { id: true },
+      }),
+      prisma.section.findFirst({
+        where: { id: sectionId, classId, schoolId, deletedAt: null },
+        select: { id: true },
+      }),
+    ]);
+
+    if (!teacher || !subject || !section) {
+      return NextResponse.json(
+        { error: "Teacher, subject, class, or section does not belong to this school" },
         { status: 400 },
       );
     }
@@ -85,7 +110,7 @@ export async function POST(request: NextRequest) {
     }
 
     const created = await prisma.teacherSubjectClass.create({
-      data: { teacherId, subjectId, classId, sectionId },
+      data: { schoolId, teacherId, subjectId, classId, sectionId },
       include: {
         teacher: { select: { id: true, fullName: true, googleEmail: true } },
         subject: { select: { id: true, name: true } },
@@ -106,9 +131,10 @@ export async function POST(request: NextRequest) {
 
 export async function PUT(request: NextRequest) {
   const session = await getSession();
-  if (session?.role !== "ADMIN") {
+  if (session?.role !== "ADMIN" || !session.schoolId) {
     return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
   }
+  const schoolId = session.schoolId;
 
   try {
     const body = await request.json();
@@ -121,14 +147,22 @@ export async function PUT(request: NextRequest) {
       );
     }
 
-    const existing = await prisma.teacherSubjectClass.findUnique({
-      where: { id },
-    });
+    const [existing, teacher] = await Promise.all([
+      prisma.teacherSubjectClass.findFirst({ where: { id, schoolId } }),
+      prisma.user.findFirst({
+        where: { id: teacherId, schoolId, deletedAt: null },
+        select: { id: true },
+      }),
+    ]);
+
     if (!existing) {
       return NextResponse.json(
         { error: "Assignment not found" },
         { status: 404 },
       );
+    }
+    if (!teacher) {
+      return NextResponse.json({ error: "Teacher not found" }, { status: 404 });
     }
 
     const duplicate = await prisma.teacherSubjectClass.findUnique({
@@ -171,7 +205,7 @@ export async function PUT(request: NextRequest) {
 
 export async function DELETE(request: NextRequest) {
   const session = await getSession();
-  if (session?.role !== "ADMIN") {
+  if (session?.role !== "ADMIN" || !session.schoolId) {
     return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
   }
 
@@ -183,17 +217,16 @@ export async function DELETE(request: NextRequest) {
       return NextResponse.json({ error: "ID is required" }, { status: 400 });
     }
 
-    const existing = await prisma.teacherSubjectClass.findUnique({
-      where: { id },
+    const result = await prisma.teacherSubjectClass.deleteMany({
+      where: { id, schoolId: session.schoolId },
     });
-    if (!existing) {
+    if (result.count === 0) {
       return NextResponse.json(
         { error: "Assignment not found" },
         { status: 404 },
       );
     }
 
-    await prisma.teacherSubjectClass.delete({ where: { id } });
     return NextResponse.json({ success: true });
   } catch (error) {
     console.error("DELETE /api/admin/teacher-assignments:", error);

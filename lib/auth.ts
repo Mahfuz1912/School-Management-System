@@ -17,8 +17,10 @@ const SESSION_MAX_AGE = 60 * 60 * 24; // 24 hours
 
 export interface SessionPayload {
   userId: string;
-  role: UserRole | "STUDENT";
-  authType: "staff" | "student";
+  role: UserRole | "STUDENT" | "PARENT";
+  authType: "staff" | "student" | "parent";
+  schoolId: string | null;
+  schoolSlug?: string | null;
 }
 
 function getSecret() {
@@ -87,15 +89,21 @@ export async function getSessionFromHeader(
   }
 }
 
-export function getDashboardPath(role: UserRole | "STUDENT"): string {
+export function getDashboardPath(
+  role: UserRole | "STUDENT" | "PARENT",
+): string {
   switch (role) {
+    case "SUPER_ADMIN":
+      return "/super-admin/dashboard";
     case "ADMIN":
-      return "/admin/school-setup";
+      return "/admin/dashboard";
     case "HEADTEACHER":
       return "/headteacher/dashboard";
     case "TEACHER":
       return "/teacher/dashboard";
     case "STUDENT":
       return "/student/dashboard";
+    case "PARENT":
+      return "/parent/dashboard";
   }
 }

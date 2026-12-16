@@ -2,7 +2,7 @@
 
 import { useState, useEffect, useCallback } from "react";
 import { toast } from "sonner";
-import { Search, ChevronLeft, ChevronRight, ExternalLink } from "lucide-react";
+import { Search, ChevronLeft, ChevronRight, ExternalLink, Download } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import {
@@ -31,6 +31,7 @@ interface FilterExam {
   id: string;
   name: string;
   date: string;
+  classId?: string;
   className: string;
 }
 
@@ -47,6 +48,7 @@ interface StudentResult {
   totalObtained: number;
   totalPossible: number;
   percentage: number;
+  grade?: string;
 }
 
 interface ResultsResponse {
@@ -122,6 +124,37 @@ export default function ResultsPage() {
   const filteredSections = sections.filter(
     (s) => !classId || s.class.id === classId,
   );
+  const filteredExams = exams.filter(
+    (e) => !classId || !e.classId || e.classId === classId,
+  );
+
+  const handleExportCsv = () => {
+    if (students.length === 0) return;
+    const headers = [
+      "Student ID",
+      "Name",
+      "Obtained",
+      "Total",
+      "Percentage",
+      "Grade",
+    ];
+    const rows = students.map((s) => [
+      s.studentIdNumber,
+      `"${s.fullName.replace(/"/g, '""')}"`,
+      s.totalObtained,
+      s.totalPossible,
+      `${s.percentage}%`,
+      s.grade ?? "",
+    ]);
+    const csv = [headers.join(","), ...rows.map((r) => r.join(","))].join("\n");
+    const blob = new Blob([csv], { type: "text/csv;charset=utf-8;" });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = "headteacher-results.csv";
+    a.click();
+    URL.revokeObjectURL(url);
+  };
 
   function getPercentageBadge(percentage: number) {
     if (percentage >= 60) {
@@ -165,6 +198,7 @@ export default function ResultsPage() {
           onChange={(e) => {
             setClassId(e.target.value);
             setSectionId("");
+            setExamId("");
             setStudents([]);
             setTotalPages(0);
           }}
@@ -204,7 +238,7 @@ export default function ResultsPage() {
           className="border-input bg-background rounded-md border px-3 py-2 text-sm"
         >
           <option value="">All Exams</option>
-          {exams.map((ex) => (
+          {filteredExams.map((ex) => (
             <option key={ex.id} value={ex.id}>
               {ex.name} ({ex.className})
             </option>
@@ -221,8 +255,14 @@ export default function ResultsPage() {
       </div>
 
       <Card>
-        <CardHeader>
+        <CardHeader className="flex flex-row items-center justify-between">
           <CardTitle>Results</CardTitle>
+          {students.length > 0 && (
+            <Button variant="outline" size="sm" onClick={handleExportCsv}>
+              <Download className="mr-1 size-4" />
+              Export CSV
+            </Button>
+          )}
         </CardHeader>
         <CardContent>
           {!classId || !sectionId ? (
@@ -272,7 +312,12 @@ export default function ResultsPage() {
                           {student.totalObtained} / {student.totalPossible}
                         </TableCell>
                         <TableCell>
-                          {getPercentageBadge(student.percentage)}
+                          <div className="flex items-center gap-1.5">
+                            {getPercentageBadge(student.percentage)}
+                            {student.grade && (
+                              <Badge variant="outline">{student.grade}</Badge>
+                            )}
+                          </div>
                         </TableCell>
                         <TableCell>
                           <Link href={`/headteacher/results/${student.id}`}>

@@ -9,23 +9,30 @@ export async function DELETE(
   { params }: { params: Promise<{ id: string }> },
 ) {
   const session = await getSession();
-  if (!session || !AUTHORIZED_ROLES.includes(session.role as (typeof AUTHORIZED_ROLES)[number])) {
+  if (
+    !session ||
+    !session.schoolId ||
+    !AUTHORIZED_ROLES.includes(session.role as (typeof AUTHORIZED_ROLES)[number])
+  ) {
     return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
   }
 
   try {
     const { id } = await params;
 
-    const existing = await prisma.notice.findUnique({ where: { id } });
-    if (!existing) {
+    const result = await prisma.notice.deleteMany({
+      where: { id, schoolId: session.schoolId },
+    });
+    if (result.count === 0) {
       return NextResponse.json({ error: "Notice not found" }, { status: 404 });
     }
-
-    await prisma.notice.delete({ where: { id } });
 
     return NextResponse.json({ success: true });
   } catch (error) {
     console.error("DELETE /api/admin/notices/[id]:", error);
-    return NextResponse.json({ error: "Failed to delete notice" }, { status: 500 });
+    return NextResponse.json(
+      { error: "Failed to delete notice" },
+      { status: 500 },
+    );
   }
 }

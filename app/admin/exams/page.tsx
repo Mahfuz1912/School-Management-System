@@ -39,6 +39,7 @@ interface ExamItem {
   date: string;
   classId: string;
   className: string;
+  isPublished: boolean;
   examType: { id: string; name: string } | null;
   _count: { examMarks: number };
 }
@@ -173,6 +174,23 @@ export default function ExamsPage() {
     }
   };
 
+  const handleTogglePublish = async (exam: ExamItem) => {
+    try {
+      const res = await fetch("/api/admin/exams", {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ id: exam.id, isPublished: !exam.isPublished }),
+      });
+      if (!res.ok) throw new Error();
+      toast.success(
+        exam.isPublished ? `"${exam.name}" moved to Draft` : `"${exam.name}" Published`,
+      );
+      refreshData();
+    } catch {
+      toast.error("Failed to update publish status");
+    }
+  };
+
   if (loading) {
     return (
       <div className="flex items-center justify-center py-20">
@@ -210,6 +228,7 @@ export default function ExamsPage() {
                 <TableHead>Date</TableHead>
                 <TableHead>Class</TableHead>
                 <TableHead>Exam Type</TableHead>
+                <TableHead>Status</TableHead>
                 <TableHead className="w-20">Marks</TableHead>
                 <TableHead className="w-20">Actions</TableHead>
               </TableRow>
@@ -218,7 +237,7 @@ export default function ExamsPage() {
               {exams.length === 0 ? (
                 <TableRow>
                   <TableCell
-                    colSpan={6}
+                    colSpan={7}
                     className="text-muted-foreground text-center"
                   >
                     No exams created yet. Add one to get started.
@@ -238,6 +257,24 @@ export default function ExamsPage() {
                       ) : (
                         <span className="text-muted-foreground text-xs">—</span>
                       )}
+                    </TableCell>
+                    <TableCell>
+                      <button
+                        type="button"
+                        onClick={() => handleTogglePublish(exam)}
+                        title="Click to toggle publish status"
+                      >
+                        <Badge
+                          variant={exam.isPublished ? "default" : "secondary"}
+                          className={
+                            exam.isPublished
+                              ? "bg-emerald-600 hover:bg-emerald-700"
+                              : ""
+                          }
+                        >
+                          {exam.isPublished ? "Published" : "Draft"}
+                        </Badge>
+                      </button>
                     </TableCell>
                     <TableCell>
                       <Badge variant="secondary">{exam._count.examMarks}</Badge>

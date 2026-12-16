@@ -4,14 +4,20 @@ import { getSession } from "@/lib/auth";
 
 export async function GET() {
   const session = await getSession();
-  if (session?.role !== "STUDENT") {
+  if (session?.role !== "STUDENT" || !session.schoolId) {
     return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
   }
 
   try {
     const notices = await prisma.notice.findMany({
+      where: {
+        schoolId: session.schoolId,
+        targetRole: { in: ["ALL", "STUDENT"] },
+      },
       include: {
-        postedByUser: { select: { googleEmail: true, role: true } },
+        postedByUser: {
+          select: { fullName: true, googleEmail: true, role: true },
+        },
       },
       orderBy: { createdAt: "desc" },
       take: 50,
@@ -22,7 +28,8 @@ export async function GET() {
         id: n.id,
         title: n.title,
         body: n.body,
-        postedBy: n.postedByUser.googleEmail ?? "System",
+        postedBy:
+          n.postedByUser.fullName ?? n.postedByUser.googleEmail ?? "System",
         postedByRole: n.postedByUser.role,
         createdAt: n.createdAt,
       })),

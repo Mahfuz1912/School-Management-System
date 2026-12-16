@@ -1,6 +1,7 @@
 "use client";
 
 import { useState, useEffect, useRef } from "react";
+import Image from "next/image";
 import { toast } from "sonner";
 import {
   Building2,
@@ -20,6 +21,7 @@ import { Separator } from "@/components/ui/separator";
 
 interface SchoolData {
   id: string;
+  slug: string;
   name: string;
   eiin: string;
   address: string;
@@ -30,6 +32,10 @@ interface SchoolData {
   principalName: string | null;
   motto: string | null;
   establishedYear: number | null;
+  status: string;
+  planTier: string;
+  maxStudents: number;
+  maxTeachers: number;
 }
 
 export default function SchoolSetupPage() {
@@ -161,9 +167,11 @@ export default function SchoolSetupPage() {
           <div className="flex flex-col items-center gap-6 sm:flex-row">
             <div className="relative shrink-0">
               {school?.logoUrl ? (
-                <img
+                <Image
                   src={school.logoUrl}
                   alt={school.name}
+                  width={112}
+                  height={112}
                   className="border-border size-28 rounded-xl border-2 object-cover"
                 />
               ) : (
@@ -205,6 +213,30 @@ export default function SchoolSetupPage() {
               <p className="text-muted-foreground mt-2 text-xs">
                 Click the camera icon to upload or change school logo
               </p>
+              {school?.slug && (
+                <div className="bg-muted/50 mt-3 flex flex-wrap items-center justify-center gap-2 rounded-lg border px-3 py-2 text-xs sm:justify-start">
+                  <span>
+                    Public Portal:{" "}
+                    <a
+                      href={`/${school.slug}`}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="text-primary font-mono font-medium underline"
+                    >
+                      /{school.slug}
+                    </a>
+                  </span>
+                  <span>·</span>
+                  <span>
+                    Plan: <strong>{school.planTier}</strong> ({school.status})
+                  </span>
+                  <span>·</span>
+                  <span>
+                    Limits: {school.maxStudents} students / {school.maxTeachers}{" "}
+                    staff
+                  </span>
+                </div>
+              )}
             </div>
           </div>
         </CardContent>
