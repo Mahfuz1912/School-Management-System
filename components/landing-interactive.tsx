@@ -667,6 +667,8 @@ export function InteractiveFaqSection() {
                   type="button"
                   onClick={() => setOpenIdx(open ? null : idx)}
                   className="hover:bg-muted/30 flex w-full items-center justify-between gap-4 px-5 py-4 text-left text-sm font-semibold transition-colors"
+                  aria-expanded={open}
+                  aria-controls={`faq-answer-${idx}`}
                 >
                   <span>{item.q}</span>
                   <ChevronDown
@@ -676,7 +678,7 @@ export function InteractiveFaqSection() {
                   />
                 </button>
                 {open && (
-                  <p className="text-muted-foreground border-t px-5 py-3.5 text-sm leading-relaxed">
+                  <p id={`faq-answer-${idx}`} className="text-muted-foreground border-t px-5 py-3.5 text-sm leading-relaxed">
                     {item.a}
                   </p>
                 )}

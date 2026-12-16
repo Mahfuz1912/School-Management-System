@@ -450,8 +450,9 @@ function OnboardingContent() {
               <form onSubmit={handleBuyerPasswordAuth} className="space-y-3">
                 {authTab === "register" && (
                   <div className="space-y-1">
-                    <Label>Your Full Name *</Label>
+                    <Label htmlFor="buyer-name">Your Full Name *</Label>
                     <Input
+                      id="buyer-name"
                       required
                       placeholder="e.g. Rahim Uddin"
                       value={buyerName}
@@ -460,8 +461,9 @@ function OnboardingContent() {
                   </div>
                 )}
                 <div className="space-y-1">
-                  <Label>Email Address *</Label>
+                  <Label htmlFor="buyer-email">Email Address *</Label>
                   <Input
+                    id="buyer-email"
                     type="email"
                     required
                     placeholder="admin@yourschool.edu"
@@ -470,8 +472,9 @@ function OnboardingContent() {
                   />
                 </div>
                 <div className="space-y-1">
-                  <Label>Password *</Label>
+                  <Label htmlFor="buyer-password">Password *</Label>
                   <Input
+                    id="buyer-password"
                     type="password"
                     required
                     minLength={6}
@@ -715,8 +718,9 @@ function OnboardingContent() {
               <CardContent className="space-y-4">
                 <div className="grid gap-4 sm:grid-cols-2">
                   <div className="space-y-1.5 sm:col-span-2">
-                    <Label>School Name *</Label>
+                    <Label htmlFor="school-name">School Name *</Label>
                     <Input
+                      id="school-name"
                       required
                       placeholder="e.g. Greenwood International School"
                       value={schoolName}
@@ -729,8 +733,9 @@ function OnboardingContent() {
                   </div>
 
                   <div className="space-y-1.5">
-                    <Label>EIIN / School Code *</Label>
+                    <Label htmlFor="school-eiin">EIIN / School Code *</Label>
                     <Input
+                      id="school-eiin"
                       required
                       placeholder="e.g. 108452"
                       value={eiin}
@@ -739,8 +744,9 @@ function OnboardingContent() {
                   </div>
 
                   <div className="space-y-1.5">
-                    <Label>Portal URL Slug *</Label>
+                    <Label htmlFor="school-slug">Portal URL Slug *</Label>
                     <Input
+                      id="school-slug"
                       required
                       placeholder="greenwood-school"
                       value={slug}
@@ -768,8 +774,9 @@ function OnboardingContent() {
                   </div>
 
                   <div className="space-y-1.5 sm:col-span-2">
-                    <Label>School Address *</Label>
+                    <Label htmlFor="school-address">School Address *</Label>
                     <Input
+                      id="school-address"
                       required
                       placeholder="House, Road, City"
                       value={address}
@@ -778,8 +785,9 @@ function OnboardingContent() {
                   </div>
 
                   <div className="space-y-1.5">
-                    <Label>Contact Phone</Label>
+                    <Label htmlFor="contact-phone">Contact Phone</Label>
                     <Input
+                      id="contact-phone"
                       placeholder="+8801XXXXXXXXX"
                       value={phone}
                       onChange={(e) => setPhone(e.target.value)}
@@ -787,8 +795,9 @@ function OnboardingContent() {
                   </div>
 
                   <div className="space-y-1.5">
-                    <Label>Principal Name</Label>
+                    <Label htmlFor="principal-name">Principal Name</Label>
                     <Input
+                      id="principal-name"
                       placeholder="Dr. Rahman"
                       value={principalName}
                       onChange={(e) => setPrincipalName(e.target.value)}
@@ -796,10 +805,11 @@ function OnboardingContent() {
                   </div>
 
                   <div className="space-y-1.5 sm:col-span-2">
-                    <Label>
+                    <Label htmlFor="payment-note">
                       Payment / Transaction Reference or Note (optional)
                     </Label>
                     <Input
+                      id="payment-note"
                       placeholder="e.g. bKash TrxID / Bank Ref / Request note for Super Admin"
                       value={paymentNote}
                       onChange={(e) => setPaymentNote(e.target.value)}

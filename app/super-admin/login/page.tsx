@@ -180,10 +180,11 @@ function SuperAdminLoginForm() {
 
             <form onSubmit={handlePasswordLogin} className="space-y-3">
               <div className="space-y-1.5">
-                <Label>Super Admin Email</Label>
+                <Label htmlFor="super-admin-email">Super Admin Email</Label>
                 <div className="relative">
                   <Mail className="text-muted-foreground absolute top-1/2 left-3 size-4 -translate-y-1/2" />
                   <Input
+                    id="super-admin-email"
                     type="email"
                     required
                     placeholder="superadmin@yourdomain.com"
@@ -195,10 +196,11 @@ function SuperAdminLoginForm() {
               </div>
 
               <div className="space-y-1.5">
-                <Label>Password</Label>
+                <Label htmlFor="super-admin-password">Password</Label>
                 <div className="relative">
                   <Lock className="text-muted-foreground absolute top-1/2 left-3 size-4 -translate-y-1/2" />
                   <Input
+                    id="super-admin-password"
                     type="password"
                     required
                     placeholder="Enter password"
