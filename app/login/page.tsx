@@ -452,14 +452,11 @@ function LoginForm() {
     if (schoolSlug) {
       sessionStorage.setItem("oauth_school", schoolSlug);
     }
-    const redirectUrl = schoolSlug
-      ? `${window.location.origin}/login?school=${encodeURIComponent(schoolSlug)}`
-      : `${window.location.origin}/login`;
     const supabase = createBrowserClient();
     const { error } = await supabase.auth.signInWithOAuth({
       provider: "google",
       options: {
-        redirectTo: redirectUrl,
+        redirectTo: `${window.location.origin}/login`,
         queryParams: {
           access_type: "offline",
           prompt: "consent",
