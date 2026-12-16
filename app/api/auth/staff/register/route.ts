@@ -137,7 +137,7 @@ export async function POST(req: NextRequest) {
 
     return NextResponse.json({
       success: true,
-      redirect: getDashboardPath(user.role),
+      redirect: getDashboardPath(user.role, session.schoolSlug),
     });
   } catch (error) {
     console.error("Staff register error:", error);

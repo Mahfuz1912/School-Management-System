@@ -21,6 +21,7 @@ const bodySchema = z.object({
   email: z.string().email(),
   password: z.string().min(1, "Password is required"),
   requiredRole: z.enum(["SUPER_ADMIN"]).optional(),
+  schoolSlug: z.string().trim().optional(),
 });
 
 export async function POST(req: NextRequest) {
@@ -42,7 +43,8 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    const { email, password, requiredRole } = parsed.data;
+    const { email, password, requiredRole, schoolSlug } = parsed.data;
+    const normalizedSlug = schoolSlug?.trim().toLowerCase() || undefined;
 
     const user = await prisma.user.findFirst({
       where: { googleEmail: { equals: email, mode: "insensitive" } },
@@ -78,6 +80,12 @@ export async function POST(req: NextRequest) {
       if (!user.school) {
         return NextResponse.json(
           { error: "No school linked to this account." },
+          { status: 403 },
+        );
+      }
+      if (normalizedSlug && user.school.slug !== normalizedSlug) {
+        return NextResponse.json(
+          { error: "This account is not linked to the selected school." },
           { status: 403 },
         );
       }
@@ -118,7 +126,7 @@ export async function POST(req: NextRequest) {
 
     return NextResponse.json({
       success: true,
-      redirect: getDashboardPath(user.role),
+      redirect: getDashboardPath(user.role, session.schoolSlug),
     });
   } catch (error) {
     console.error("Staff login error:", error);

@@ -138,7 +138,7 @@ export async function POST(req: NextRequest) {
 
     return NextResponse.json({
       success: true,
-      redirect: getDashboardPath("STUDENT"),
+      redirect: getDashboardPath("STUDENT", student.school.slug),
     });
   } catch (error) {
     console.error("Change password error:", error);

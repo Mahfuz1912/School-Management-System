@@ -85,6 +85,13 @@ export async function proxy(req: NextRequest) {
     "parent",
     "api",
   ]);
+  const TENANT_ROLE_PREFIXES = new Set([
+    "admin",
+    "headteacher",
+    "teacher",
+    "student",
+    "parent",
+  ]);
   if (
     segments.length > 0 &&
     !PROTECTED_PREFIXES.has(segments[0]) &&
@@ -93,6 +100,69 @@ export async function proxy(req: NextRequest) {
         (segments[1] === "login" || segments[1] === "result-lookup")))
   ) {
     return NextResponse.next();
+  }
+
+  // Handle tenant-scoped role URLs: /[slug]/admin/..., /[slug]/teacher/..., etc.
+  // Rewrites internally to /admin/... while keeping /[slug]/admin/... in the browser URL.
+  if (
+    segments.length >= 2 &&
+    !PROTECTED_PREFIXES.has(segments[0]) &&
+    TENANT_ROLE_PREFIXES.has(segments[1])
+  ) {
+    const slugSegment = segments[0].toLowerCase();
+    const roleSegment = segments[1];
+    const token = req.cookies.get(SESSION_COOKIE)?.value;
+    if (!token) {
+      const loginUrl = new URL(`/${slugSegment}/login`, req.url);
+      loginUrl.searchParams.set("redirect", pathname);
+      return NextResponse.redirect(loginUrl);
+    }
+
+    const session = await verifySession(token);
+    if (!session) {
+      const response = NextResponse.redirect(
+        new URL(`/${slugSegment}/login`, req.url),
+      );
+      response.cookies.delete(SESSION_COOKIE);
+      return response;
+    }
+
+    const allowedRoles = ROLE_ROUTES[`/${roleSegment}`] ?? [];
+    const roleDashboards: Record<string, string> = {
+      SUPER_ADMIN: "/super-admin/dashboard",
+      ADMIN: `${session.schoolSlug ? `/${session.schoolSlug}` : ""}/admin/dashboard`,
+      HEADTEACHER: `${session.schoolSlug ? `/${session.schoolSlug}` : ""}/headteacher/dashboard`,
+      TEACHER: `${session.schoolSlug ? `/${session.schoolSlug}` : ""}/teacher/dashboard`,
+      STUDENT: `${session.schoolSlug ? `/${session.schoolSlug}` : ""}/student/dashboard`,
+      PARENT: `${session.schoolSlug ? `/${session.schoolSlug}` : ""}/parent/dashboard`,
+    };
+
+    if (!allowedRoles.includes(session.role)) {
+      return NextResponse.redirect(
+        new URL(roleDashboards[session.role] ?? "/login", req.url),
+      );
+    }
+
+    if (
+      session.role !== "SUPER_ADMIN" &&
+      session.role !== "PARENT" &&
+      (!session.schoolId ||
+        (session.schoolSlug && session.schoolSlug !== slugSegment))
+    ) {
+      if (!session.schoolId) {
+        const response = NextResponse.redirect(
+          new URL(session.role === "ADMIN" ? "/account" : "/login", req.url),
+        );
+        return response;
+      }
+      return NextResponse.redirect(
+        new URL(roleDashboards[session.role] ?? "/login", req.url),
+      );
+    }
+
+    const rewriteUrl = req.nextUrl.clone();
+    rewriteUrl.pathname = "/" + segments.slice(1).join("/");
+    return NextResponse.rewrite(rewriteUrl);
   }
 
   // Protected API routes return 401 JSON instead of redirecting to HTML /login

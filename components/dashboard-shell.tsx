@@ -35,6 +35,22 @@ export default function DashboardShell({
   const router = useRouter();
   const [sidebarOpen, setSidebarOpen] = useState(false);
 
+  const ROLE_PREFIXES = new Set([
+    "admin",
+    "headteacher",
+    "teacher",
+    "student",
+    "parent",
+    "super-admin",
+  ]);
+  const pathSegments = pathname.split("/").filter(Boolean);
+  const slugPrefix =
+    pathSegments.length >= 2 &&
+    !ROLE_PREFIXES.has(pathSegments[0]) &&
+    ROLE_PREFIXES.has(pathSegments[1])
+      ? `/${pathSegments[0]}`
+      : "";
+
   const handleSignOut = async () => {
     try {
       const supabase = createBrowserClient();
@@ -43,7 +59,7 @@ export default function DashboardShell({
       // Ignore if Supabase env or browser storage is unavailable
     }
     await fetch("/api/auth/signout", { method: "POST" });
-    router.push("/login");
+    router.push(slugPrefix ? `${slugPrefix}/login` : "/login");
     router.refresh();
   };
 
@@ -56,13 +72,16 @@ export default function DashboardShell({
       <Separator className="bg-sidebar-border" />
       <nav className="flex-1 space-y-1 overflow-y-auto px-2 py-3">
         {navLinks.map((link) => {
+          const resolvedHref = slugPrefix
+            ? `${slugPrefix}${link.href}`
+            : link.href;
           const isActive =
-            pathname === link.href ||
-            (matchNestedRoutes && pathname.startsWith(link.href + "/"));
+            pathname === resolvedHref ||
+            (matchNestedRoutes && pathname.startsWith(resolvedHref + "/"));
           return (
             <Link
               key={link.href}
-              href={link.href}
+              href={resolvedHref}
               onClick={() => setSidebarOpen(false)}
               className={cn(
                 "flex items-center gap-3 rounded-lg px-3 py-2 text-sm transition-colors",

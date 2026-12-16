@@ -575,7 +575,9 @@ function OnboardingContent() {
                   </Button>
                   <Button
                     variant="outline"
-                    onClick={() => router.push("/admin/dashboard")}
+                    onClick={() =>
+                      router.push(`/${buyer.school!.slug}/admin/dashboard`)
+                    }
                   >
                     Open School Admin
                   </Button>

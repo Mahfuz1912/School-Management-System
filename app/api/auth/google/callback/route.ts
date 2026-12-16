@@ -27,10 +27,14 @@ export async function POST(req: NextRequest) {
     }
 
     let requiredRole: string | undefined;
+    let schoolSlugParam: string | undefined;
     try {
       const body = await req.json();
       if (body && typeof body.requiredRole === "string") {
         requiredRole = body.requiredRole;
+      }
+      if (body && typeof body.schoolSlug === "string" && body.schoolSlug.trim()) {
+        schoolSlugParam = body.schoolSlug.trim().toLowerCase();
       }
     } catch {
       // optional body
@@ -74,14 +78,31 @@ export async function POST(req: NextRequest) {
       );
     }
 
+    let activeSchool = user.school;
     if (user.role !== "SUPER_ADMIN") {
-      if (!user.school) {
+      if (schoolSlugParam && activeSchool?.slug !== schoolSlugParam) {
+        const ownedMatch =
+          user.role === "ADMIN"
+            ? await prisma.school.findFirst({
+                where: { slug: schoolSlugParam, ownerUserId: user.id },
+                select: { id: true, slug: true, status: true, trialEndsAt: true },
+              })
+            : null;
+        if (!ownedMatch) {
+          return NextResponse.json(
+            { error: "This account is not linked to the selected school." },
+            { status: 403 },
+          );
+        }
+        activeSchool = ownedMatch;
+      }
+      if (!activeSchool) {
         return NextResponse.json(
           { error: "No school linked to this account." },
           { status: 403 },
         );
       }
-      const access = isSchoolAccessible(user.school);
+      const access = isSchoolAccessible(activeSchool);
       if (!access.ok) {
         return NextResponse.json({ error: access.reason }, { status: 403 });
       }
@@ -113,15 +134,15 @@ export async function POST(req: NextRequest) {
       userId: user.id,
       role: user.role,
       authType: "staff",
-      schoolId: user.schoolId ?? null,
-      schoolSlug: user.school?.slug ?? null,
+      schoolId: activeSchool?.id ?? user.schoolId ?? null,
+      schoolSlug: activeSchool?.slug ?? null,
     };
 
     await createSessionCookie(session);
 
     return NextResponse.json({
       success: true,
-      redirect: getDashboardPath(user.role),
+      redirect: getDashboardPath(user.role, session.schoolSlug),
       requiresEiin: false,
     });
   } catch (error) {

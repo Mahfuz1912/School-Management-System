@@ -111,7 +111,7 @@ export async function POST(req: NextRequest) {
 
       return NextResponse.json({
         success: true,
-        redirect: getDashboardPath("ADMIN"),
+        redirect: getDashboardPath("ADMIN", existingSchool.slug),
       });
     }
 
@@ -228,7 +228,7 @@ export async function POST(req: NextRequest) {
 
     return NextResponse.json({
       success: true,
-      redirect: getDashboardPath("ADMIN"),
+      redirect: getDashboardPath("ADMIN", result.school.slug),
     });
   } catch (error) {
     console.error("Admin register error:", error);

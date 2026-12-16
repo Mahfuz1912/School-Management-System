@@ -285,4 +285,28 @@ test.describe("Role Portals, Setup Pages & RBAC Guards", () => {
     await expect(header.getByRole("link", { name: /Buyer Login/i })).toBeVisible();
     await expect(header.getByRole("link", { name: /Super Admin/i })).toBeVisible();
   });
+
+  test("School-scoped /[slug]/admin/dashboard keeps slug URL, prefixes sidebar links & blocks cross-school slug access", async ({
+    context,
+    page,
+  }) => {
+    await setTestSessionCookie(context, {
+      userId: "qa-admin-1",
+      role: "ADMIN",
+      authType: "staff",
+      schoolId: "qa-school-1",
+      schoolSlug: "baf-shaheen-college",
+    });
+
+    const res = await page.goto("/baf-shaheen-college/admin/dashboard");
+    expect(res?.status()).toBeLessThan(500);
+    await expect(page).toHaveURL(/\/baf-shaheen-college\/admin\/dashboard$/);
+    await expect(
+      page.locator('a[href="/baf-shaheen-college/admin/students"]').first(),
+    ).toBeVisible();
+
+    // Cross-school slug access redirects back to the session's own school slug
+    await page.goto("/other-school/admin/dashboard");
+    await expect(page).toHaveURL(/\/baf-shaheen-college\/admin\/dashboard$/);
+  });
 });

@@ -91,19 +91,21 @@ export async function getSessionFromHeader(
 
 export function getDashboardPath(
   role: UserRole | "STUDENT" | "PARENT",
+  schoolSlug?: string | null,
 ): string {
+  const prefix = schoolSlug ? `/${schoolSlug.toLowerCase()}` : "";
   switch (role) {
     case "SUPER_ADMIN":
       return "/super-admin/dashboard";
     case "ADMIN":
-      return "/admin/dashboard";
+      return `${prefix}/admin/dashboard`;
     case "HEADTEACHER":
-      return "/headteacher/dashboard";
+      return `${prefix}/headteacher/dashboard`;
     case "TEACHER":
-      return "/teacher/dashboard";
+      return `${prefix}/teacher/dashboard`;
     case "STUDENT":
-      return "/student/dashboard";
+      return `${prefix}/student/dashboard`;
     case "PARENT":
-      return "/parent/dashboard";
+      return `${prefix}/parent/dashboard`;
   }
 }

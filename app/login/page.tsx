@@ -118,7 +118,7 @@ function LoginForm() {
 
   // Staff callback — verify email exists in User table using verified Supabase token
   const handleStaffCallback = useCallback(
-    async (accessToken: string) => {
+    async (accessToken: string, oauthSchool?: string) => {
       try {
         const res = await fetch("/api/auth/google/callback", {
           method: "POST",
@@ -126,7 +126,9 @@ function LoginForm() {
             "Content-Type": "application/json",
             Authorization: `Bearer ${accessToken}`,
           },
-          body: JSON.stringify({}),
+          body: JSON.stringify({
+            schoolSlug: oauthSchool || schoolSlug || undefined,
+          }),
         });
 
         const data = await res.json();
@@ -150,7 +152,7 @@ function LoginForm() {
         toast.error("Something went wrong. Please try again.");
       }
     },
-    [router],
+    [router, schoolSlug],
   );
 
   // Staff email+password login
@@ -161,7 +163,11 @@ function LoginForm() {
       const res = await fetch("/api/auth/staff/login", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ email: staffEmail, password: staffPassword }),
+        body: JSON.stringify({
+          email: staffEmail,
+          password: staffPassword,
+          schoolSlug: schoolSlug || undefined,
+        }),
       });
 
       const data = await res.json();
@@ -334,13 +340,15 @@ function LoginForm() {
       setGoogleAuthEmail(session.user.email);
       setGoogleAuthId(session.user.id);
 
-      // Restore role from sessionStorage (persisted before OAuth redirect)
+      // Restore role & school from sessionStorage (persisted before OAuth redirect)
       const savedRole = (sessionStorage.getItem("oauth_role") as Role) ?? selectedRole;
+      const savedSchool = sessionStorage.getItem("oauth_school") ?? schoolSlug;
       sessionStorage.removeItem("oauth_role");
+      sessionStorage.removeItem("oauth_school");
 
-      // For Admin: check if SUPER_ADMIN first, otherwise show EIIN modal
+      // For Admin: if already registered (Admin or Super Admin), sign in directly; otherwise prompt EIIN
       if (savedRole === "ADMIN") {
-        let isSuperAdmin = false;
+        let isAlreadyRegistered = false;
         try {
           const checkRes = await fetch("/api/auth/admin/check-email", {
             method: "POST",
@@ -351,22 +359,22 @@ function LoginForm() {
             body: JSON.stringify({}),
           });
           const checkData = await checkRes.json();
-          isSuperAdmin = !!checkData.isSuperAdmin;
+          isAlreadyRegistered = !!(checkData.registered || checkData.isSuperAdmin);
           setEiinMode(checkData.registered ? "login" : "register");
         } catch {
           setEiinMode("register");
         }
-        if (isSuperAdmin) {
-          await handleStaffCallback(session.access_token);
+        if (isAlreadyRegistered) {
+          await handleStaffCallback(session.access_token, savedSchool);
         } else {
           setShowEiinModal(true);
         }
       } else {
         // For Headteacher/Teacher: call callback API directly with verified token
-        await handleStaffCallback(session.access_token);
+        await handleStaffCallback(session.access_token, savedSchool);
       }
     },
-    [selectedRole, handleStaffCallback],
+    [selectedRole, handleStaffCallback, schoolSlug],
   );
 
   useEffect(() => {
@@ -436,16 +444,22 @@ function LoginForm() {
     }
   };
 
-  // Google sign-in trigger — persist role so callback can read it after redirect
+  // Google sign-in trigger — persist role & school so callback can read it after redirect
   const handleGoogleSignIn = async () => {
     if (selectedRole) {
       sessionStorage.setItem("oauth_role", selectedRole);
     }
+    if (schoolSlug) {
+      sessionStorage.setItem("oauth_school", schoolSlug);
+    }
+    const redirectUrl = schoolSlug
+      ? `${window.location.origin}/login?school=${encodeURIComponent(schoolSlug)}`
+      : `${window.location.origin}/login`;
     const supabase = createBrowserClient();
     const { error } = await supabase.auth.signInWithOAuth({
       provider: "google",
       options: {
-        redirectTo: `${window.location.origin}/login`,
+        redirectTo: redirectUrl,
         queryParams: {
           access_type: "offline",
           prompt: "consent",

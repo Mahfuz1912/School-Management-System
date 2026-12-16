@@ -201,7 +201,7 @@ export async function POST(request: NextRequest) {
 
     return NextResponse.json({
       success: true,
-      redirect: "/admin/dashboard",
+      redirect: `/${school.slug}/admin/dashboard`,
     });
   } catch (error) {
     console.error("POST /api/saas/account:", error);
