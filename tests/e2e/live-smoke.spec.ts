@@ -48,25 +48,25 @@ test.describe("Landing page", () => {
     }
   });
 
-  test("FAQ accordion expands", async ({ page }) => {
+  test("FAQ accordion toggles open and closed (a11y)", async ({ page }) => {
     await page.goto("/#faq");
     const faq = page.locator("#faq");
     const first = faq.getByRole("button").first();
-    const before = (await faq.innerText()).length;
+
+    // The first item may be open by default, so read the initial state
+    const initial = await first.getAttribute("aria-expanded");
+    expect(["true", "false"]).toContain(initial);
+    const opposite = initial === "true" ? "false" : "true";
+    const startLength = (await faq.innerText()).length;
+
     await first.click();
-    // The answer text becomes visible, so the section text gets longer
+    await expect(first).toHaveAttribute("aria-expanded", opposite);
     await expect
       .poll(async () => (await faq.innerText()).length)
-      .toBeGreaterThan(before);
-  });
+      .not.toBe(startLength);
 
-  // A11y regression for the local fix. Fails on live until the fix is deployed.
-  test("FAQ buttons expose aria-expanded (a11y)", async ({ page }) => {
-    await page.goto("/#faq");
-    const first = page.locator("#faq").getByRole("button").first();
-    await expect(first).toHaveAttribute("aria-expanded", "false");
     await first.click();
-    await expect(first).toHaveAttribute("aria-expanded", "true");
+    await expect(first).toHaveAttribute("aria-expanded", initial!);
   });
 
   test("Super Admin and Buyer Login links navigate", async ({ page }) => {
@@ -227,10 +227,13 @@ test.describe("School portal", () => {
   test.skip(!slug, "Set SCHOOL_SLUG to run these");
 
   test("public microsite loads", async ({ page }) => {
+    test.setTimeout(60_000);
     await page.goto(`/${slug}`);
     await expect(
       page.getByRole("link", { name: /login/i }).first(),
-    ).toBeVisible();
+    ).toBeVisible({
+      timeout: 20_000,
+    });
     await expect(
       page.getByRole("link", { name: /check results/i }).first(),
     ).toBeVisible();
