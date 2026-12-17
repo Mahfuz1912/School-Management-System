@@ -50,4 +50,7 @@ next-env.d.ts
 /playwright-report/
 /blob-report/
 /playwright/.cache/
+/tests/e2e-admin/.auth/
 debug.log
+
+/tests/e2e-admin/.invariant-snapshot.json

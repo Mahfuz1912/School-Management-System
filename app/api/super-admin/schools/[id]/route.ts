@@ -3,6 +3,7 @@ import { z } from "zod";
 import { prisma } from "@/lib/db";
 import { getSession } from "@/lib/auth";
 import { getPackageByTier, getPackagePrice } from "@/lib/plans";
+import { computePackageExpiry } from "@/lib/tenant-utils";
 import { sendTransactionalEmail } from "@/lib/mailer";
 import { revalidatePath } from "next/cache";
 
@@ -76,12 +77,9 @@ export async function PATCH(
 
       const pkg = getPackageByTier(d.planTier ?? purchase.planTier);
       const cycle = purchase.billingCycle === "YEARLY" ? "YEARLY" : "MONTHLY";
-      const price = getPackagePrice(pkg.tier, cycle);
+      const price = purchase.amount || getPackagePrice(pkg.tier, cycle);
       const nextStatus = pkg.tier === "TRIAL" ? "TRIAL" : "ACTIVE";
-      const trialEndsAt =
-        pkg.tier === "TRIAL"
-          ? new Date(Date.now() + 14 * 24 * 60 * 60 * 1000)
-          : null;
+      const trialEndsAt = computePackageExpiry(pkg.tier, cycle);
 
       const updated = await prisma.$transaction(async (tx) => {
         await tx.schoolPurchase.update({
@@ -100,8 +98,8 @@ export async function PATCH(
             planTier: pkg.tier,
             requestedPlan: pkg.tier,
             billingCycle: cycle,
-            maxStudents: d.maxStudents ?? pkg.maxStudents,
-            maxTeachers: d.maxTeachers ?? pkg.maxTeachers,
+            maxStudents: d.maxStudents ?? (existing.maxStudents || pkg.maxStudents),
+            maxTeachers: d.maxTeachers ?? (existing.maxTeachers || pkg.maxTeachers),
             monthlyPrice: price,
             approvedAt: new Date(),
             trialEndsAt,
@@ -117,12 +115,9 @@ export async function PATCH(
       const pkg = getPackageByTier(targetTier);
       const cycle =
         existing.billingCycle === "YEARLY" ? "YEARLY" : "MONTHLY";
-      const price = getPackagePrice(pkg.tier, cycle);
+      const price = existing.monthlyPrice || getPackagePrice(pkg.tier, cycle);
       const nextStatus = pkg.tier === "TRIAL" ? "TRIAL" : "ACTIVE";
-      const trialEndsAt =
-        pkg.tier === "TRIAL"
-          ? new Date(Date.now() + 14 * 24 * 60 * 60 * 1000)
-          : null;
+      const trialEndsAt = computePackageExpiry(pkg.tier, cycle);
 
       const updated = await prisma.$transaction(async (tx) => {
         await tx.schoolPurchase.updateMany({
@@ -140,8 +135,8 @@ export async function PATCH(
           data: {
             status: nextStatus,
             planTier: pkg.tier,
-            maxStudents: d.maxStudents ?? pkg.maxStudents,
-            maxTeachers: d.maxTeachers ?? pkg.maxTeachers,
+            maxStudents: d.maxStudents ?? (existing.maxStudents || pkg.maxStudents),
+            maxTeachers: d.maxTeachers ?? (existing.maxTeachers || pkg.maxTeachers),
             monthlyPrice: price,
             approvedAt: new Date(),
             trialEndsAt,

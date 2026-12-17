@@ -17,6 +17,7 @@ import {
 } from "@/components/ui/dialog";
 import { Separator } from "@/components/ui/separator";
 import { GoogleIcon } from "@/components/google-icon";
+import { SaasPlatformLogin } from "@/components/saas-platform-login";
 import { toast } from "sonner";
 import {
   Shield,
@@ -48,9 +49,20 @@ const ROLES: { value: Role; label: string; icon: typeof Shield; desc: string }[]
 export default function LoginPage() {
   return (
     <Suspense>
-      <LoginForm />
+      <LoginRouter />
     </Suspense>
   );
+}
+
+function LoginRouter() {
+  const searchParams = useSearchParams();
+  const schoolSlug = searchParams.get("school");
+
+  if (!schoolSlug) {
+    return <SaasPlatformLogin />;
+  }
+
+  return <LoginForm />;
 }
 
 function LoginForm() {

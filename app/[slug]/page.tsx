@@ -23,6 +23,7 @@ import { Card, CardContent } from "@/components/ui/card";
 import HomeCarousel from "@/components/home-carousel";
 import { prisma } from "@/lib/db";
 import { isReservedSlug, isSchoolAccessible } from "@/lib/tenant";
+import { SchoolPackageExpired } from "@/components/school-package-expired";
 
 export const revalidate = 60;
 
@@ -85,10 +86,26 @@ export default async function SchoolPublicPortalPage({
       establishedYear: true,
       status: true,
       trialEndsAt: true,
+      approvedAt: true,
+      billingCycle: true,
     },
   });
 
-  if (!school || !isSchoolAccessible(school).ok) {
+  if (!school) {
+    notFound();
+  }
+
+  const access = isSchoolAccessible(school);
+  if (!access.ok) {
+    if (access.expired) {
+      return (
+        <SchoolPackageExpired
+          schoolName={school.name}
+          slug={school.slug}
+          reason={access.reason}
+        />
+      );
+    }
     notFound();
   }
 

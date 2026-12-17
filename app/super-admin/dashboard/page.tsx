@@ -187,104 +187,166 @@ export default function SuperAdminDashboardPage() {
     );
   }
 
-  return (
-    <div className="space-y-6">
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <div>
-          <h1 className="text-2xl font-bold">Platform Overview</h1>
-          <p className="text-muted-foreground text-sm">
-            Approve school package requests, monitor statuses, and manage tenant
-            quotas.
-          </p>
-        </div>
-        <Button asChild size="sm">
-          <Link href="/super-admin/schools">
-            Manage All Schools
-            <ArrowRight className="ml-1.5 size-4" />
-          </Link>
-        </Button>
-      </div>
+  const totalPending =
+    data.pendingApprovals.length + (data.pendingPurchases?.length ?? 0);
 
+  return (
+    <div className="space-y-7">
+      {/* Executive Platform Banner */}
+      <section className="relative overflow-hidden rounded-2xl bg-slate-950 p-6 text-white shadow-lg md:p-7">
+        <div
+          aria-hidden="true"
+          className="pointer-events-none absolute -top-16 -right-16 size-64 rounded-full bg-amber-500/15 blur-3xl"
+        />
+        <div className="relative flex flex-col justify-between gap-5 md:flex-row md:items-center">
+          <div className="space-y-2">
+            <div className="flex flex-wrap items-center gap-2">
+              <Badge
+                variant="outline"
+                className="border-amber-400/30 bg-amber-400/10 text-amber-300"
+              >
+                Super Admin Console
+              </Badge>
+              {totalPending > 0 && (
+                <Badge className="bg-amber-400 text-slate-950 font-semibold">
+                  {totalPending} Pending Action{totalPending > 1 ? "s" : ""}
+                </Badge>
+              )}
+            </div>
+            <h1 className="text-2xl font-extrabold tracking-tight md:text-3xl">
+              Platform Overview
+            </h1>
+            <p className="max-w-2xl text-sm text-slate-300">
+              Approve school package requests, monitor tenant statuses, and
+              manage campus capacity across the SaaS network.
+            </p>
+          </div>
+          <Button
+            asChild
+            className="bg-amber-400 font-semibold text-slate-950 hover:bg-amber-300"
+          >
+            <Link href="/super-admin/schools">
+              Manage All Schools
+              <ArrowRight className="ml-1.5 size-4" />
+            </Link>
+          </Button>
+        </div>
+      </section>
+
+      {/* KPI Grid */}
       <div className="grid grid-cols-2 gap-4 lg:grid-cols-3">
-        <Card>
-          <CardContent className="flex items-start justify-between pt-5">
+        <Card className="rounded-2xl border-slate-200 bg-white shadow-xs">
+          <CardContent className="flex items-center justify-between pt-6">
             <div>
-              <p className="text-muted-foreground text-xs">Pending Approvals</p>
-              <p className="mt-1 text-2xl font-bold text-amber-600">
+              <p className="text-xs font-medium text-slate-500">
+                Pending Approvals
+              </p>
+              <p className="mt-1 text-2xl font-extrabold text-amber-600">
                 {data.stats.pendingSchools}
               </p>
             </div>
-            <Clock className="size-5 text-amber-600" />
+            <div className="flex size-11 items-center justify-center rounded-xl bg-amber-500/15 text-amber-600">
+              <Clock className="size-5" />
+            </div>
           </CardContent>
         </Card>
-        <Card>
-          <CardContent className="flex items-start justify-between pt-5">
+
+        <Card className="rounded-2xl border-slate-200 bg-white shadow-xs">
+          <CardContent className="flex items-center justify-between pt-6">
             <div>
-              <p className="text-muted-foreground text-xs">Active Schools</p>
-              <p className="mt-1 text-2xl font-bold text-emerald-600">
+              <p className="text-xs font-medium text-slate-500">
+                Active Schools
+              </p>
+              <p className="mt-1 text-2xl font-extrabold text-emerald-600">
                 {data.stats.activeSchools}
               </p>
             </div>
-            <CheckCircle2 className="size-5 text-emerald-600" />
+            <div className="flex size-11 items-center justify-center rounded-xl bg-emerald-500/10 text-emerald-600">
+              <CheckCircle2 className="size-5" />
+            </div>
           </CardContent>
         </Card>
-        <Card>
-          <CardContent className="flex items-start justify-between pt-5">
+
+        <Card className="rounded-2xl border-slate-200 bg-white shadow-xs">
+          <CardContent className="flex items-center justify-between pt-6">
             <div>
-              <p className="text-muted-foreground text-xs">Free Trials</p>
-              <p className="mt-1 text-2xl font-bold text-blue-600">
+              <p className="text-xs font-medium text-slate-500">Free Trials</p>
+              <p className="mt-1 text-2xl font-extrabold text-sky-600">
                 {data.stats.trialSchools}
               </p>
             </div>
-            <Building2 className="size-5 text-blue-600" />
+            <div className="flex size-11 items-center justify-center rounded-xl bg-sky-500/10 text-sky-600">
+              <Building2 className="size-5" />
+            </div>
           </CardContent>
         </Card>
-        <Card>
-          <CardContent className="flex items-start justify-between pt-5">
+
+        <Card className="rounded-2xl border-slate-200 bg-white shadow-xs">
+          <CardContent className="flex items-center justify-between pt-6">
             <div>
-              <p className="text-muted-foreground text-xs">Suspended</p>
-              <p className="mt-1 text-2xl font-bold text-red-600">
+              <p className="text-xs font-medium text-slate-500">Suspended</p>
+              <p className="mt-1 text-2xl font-extrabold text-red-600">
                 {data.stats.suspendedSchools}
               </p>
             </div>
-            <Ban className="size-5 text-red-600" />
+            <div className="flex size-11 items-center justify-center rounded-xl bg-red-500/10 text-red-600">
+              <Ban className="size-5" />
+            </div>
           </CardContent>
         </Card>
-        <Card>
-          <CardContent className="flex items-start justify-between pt-5">
+
+        <Card className="rounded-2xl border-slate-200 bg-white shadow-xs">
+          <CardContent className="flex items-center justify-between pt-6">
             <div>
-              <p className="text-muted-foreground text-xs">Platform Students</p>
-              <p className="mt-1 text-2xl font-bold">
+              <p className="text-xs font-medium text-slate-500">
+                Platform Students
+              </p>
+              <p className="mt-1 text-2xl font-extrabold text-slate-950">
                 {data.stats.totalStudents.toLocaleString()}
               </p>
             </div>
-            <GraduationCap className="text-primary size-5" />
+            <div className="flex size-11 items-center justify-center rounded-xl bg-slate-950 text-amber-400">
+              <GraduationCap className="size-5" />
+            </div>
           </CardContent>
         </Card>
-        <Card>
-          <CardContent className="flex items-start justify-between pt-5">
+
+        <Card className="rounded-2xl border-slate-200 bg-white shadow-xs">
+          <CardContent className="flex items-center justify-between pt-6">
             <div>
-              <p className="text-muted-foreground text-xs">Platform Staff</p>
-              <p className="mt-1 text-2xl font-bold">
+              <p className="text-xs font-medium text-slate-500">
+                Platform Staff
+              </p>
+              <p className="mt-1 text-2xl font-extrabold text-slate-950">
                 {data.stats.totalStaff.toLocaleString()}
               </p>
             </div>
-            <Users className="text-primary size-5" />
+            <div className="flex size-11 items-center justify-center rounded-xl bg-teal-500/10 text-teal-600">
+              <Users className="size-5" />
+            </div>
           </CardContent>
         </Card>
       </div>
 
       {/* Pending Approvals Section */}
-      <Card className={data.pendingApprovals.length > 0 ? "border-amber-400" : ""}>
-        <CardHeader>
-          <CardTitle className="flex items-center gap-2 text-base">
-            <Clock className="size-4 text-amber-600" />
+      <Card
+        className={`rounded-2xl bg-white shadow-sm ${
+          data.pendingApprovals.length > 0
+            ? "border-amber-300 ring-1 ring-amber-200/70"
+            : "border-slate-200"
+        }`}
+      >
+        <CardHeader className="border-b border-slate-100 pb-4">
+          <CardTitle className="flex items-center gap-2 text-base font-bold text-slate-950">
+            <span className="flex size-8 items-center justify-center rounded-lg bg-amber-500/15 text-amber-600">
+              <Clock className="size-4" />
+            </span>
             Pending School Package Approvals ({data.pendingApprovals.length})
           </CardTitle>
         </CardHeader>
-        <CardContent className="overflow-x-auto">
+        <CardContent className="overflow-x-auto pt-4">
           {data.pendingApprovals.length === 0 ? (
-            <p className="text-muted-foreground py-6 text-center text-sm">
+            <p className="py-8 text-center text-sm text-slate-500">
               No pending school requests right now.
             </p>
           ) : (
@@ -302,12 +364,12 @@ export default function SuperAdminDashboardPage() {
                 {data.pendingApprovals.map((p) => (
                   <TableRow key={p.id}>
                     <TableCell>
-                      <p className="font-medium">{p.name}</p>
-                      <p className="text-muted-foreground text-xs">
+                      <p className="font-semibold text-slate-950">{p.name}</p>
+                      <p className="font-mono text-xs text-slate-500">
                         EIIN: {p.eiin} · /{p.slug}
                       </p>
                       {p.buyerEmail && (
-                        <p className="text-muted-foreground text-xs">
+                        <p className="mt-0.5 text-xs text-slate-500">
                           Buyer: {p.buyerName ? `${p.buyerName} (` : ""}
                           {p.buyerEmail}
                           {p.buyerName ? ")" : ""}
@@ -315,20 +377,23 @@ export default function SuperAdminDashboardPage() {
                       )}
                     </TableCell>
                     <TableCell>
-                      <Badge variant="secondary">{p.requestedPlan}</Badge>
-                      <p className="mt-1 font-mono text-xs">
+                      <Badge variant="secondary" className="font-semibold">
+                        {p.requestedPlan}
+                      </Badge>
+                      <p className="mt-1 font-mono text-xs font-semibold text-slate-800">
                         ৳{p.monthlyPrice.toLocaleString()} ({p.billingCycle})
                       </p>
                     </TableCell>
-                    <TableCell className="max-w-xs text-xs">
+                    <TableCell className="max-w-xs text-xs text-slate-600">
                       {p.paymentNote || "—"}
                     </TableCell>
-                    <TableCell className="text-xs">
+                    <TableCell className="text-xs text-slate-600">
                       {new Date(p.createdAt).toLocaleDateString()}
                     </TableCell>
                     <TableCell className="space-x-2 text-right whitespace-nowrap">
                       <Button
                         size="sm"
+                        className="bg-emerald-600 text-white hover:bg-emerald-700"
                         disabled={busyId === p.id}
                         onClick={() => void handleDecision(p.id, "APPROVE")}
                       >
@@ -338,6 +403,7 @@ export default function SuperAdminDashboardPage() {
                       <Button
                         size="sm"
                         variant="outline"
+                        className="border-red-200 text-red-700 hover:bg-red-50 hover:text-red-800"
                         disabled={busyId === p.id}
                         onClick={() => void handleDecision(p.id, "REJECT")}
                       >
@@ -354,15 +420,17 @@ export default function SuperAdminDashboardPage() {
       </Card>
 
       {data.pendingPurchases && data.pendingPurchases.length > 0 && (
-        <Card>
-          <CardHeader>
-            <CardTitle className="flex items-center gap-2 text-base">
-              <Clock className="size-4 text-amber-500" />
+        <Card className="rounded-2xl border-amber-300 bg-white shadow-sm ring-1 ring-amber-200/70">
+          <CardHeader className="border-b border-slate-100 pb-4">
+            <CardTitle className="flex items-center gap-2 text-base font-bold text-slate-950">
+              <span className="flex size-8 items-center justify-center rounded-lg bg-amber-500/15 text-amber-600">
+                <Clock className="size-4" />
+              </span>
               Pending Package Upgrades &amp; Renewals (
               {data.pendingPurchases.length})
             </CardTitle>
           </CardHeader>
-          <CardContent className="overflow-x-auto">
+          <CardContent className="overflow-x-auto pt-4">
             <Table>
               <TableHeader>
                 <TableRow>
@@ -377,34 +445,37 @@ export default function SuperAdminDashboardPage() {
                 {data.pendingPurchases.map((p) => (
                   <TableRow key={p.id}>
                     <TableCell>
-                      <p className="font-medium">{p.schoolName}</p>
-                      <p className="text-muted-foreground text-xs">
+                      <p className="font-semibold text-slate-950">
+                        {p.schoolName}
+                      </p>
+                      <p className="font-mono text-xs text-slate-500">
                         EIIN: {p.schoolEiin} · /{p.schoolSlug}
                       </p>
                       {p.buyerEmail && (
-                        <p className="text-muted-foreground text-xs">
-                          {p.buyerEmail}
-                        </p>
+                        <p className="text-xs text-slate-500">{p.buyerEmail}</p>
                       )}
                     </TableCell>
                     <TableCell>
                       <div className="flex items-center gap-1.5">
-                        <Badge variant="secondary">{p.planTier}</Badge>
+                        <Badge variant="secondary" className="font-semibold">
+                          {p.planTier}
+                        </Badge>
                         <Badge variant="outline">{p.purchaseType}</Badge>
                       </div>
-                      <p className="mt-1 font-mono text-xs">
+                      <p className="mt-1 font-mono text-xs font-semibold text-slate-800">
                         ৳{p.amount.toLocaleString()} ({p.billingCycle})
                       </p>
                     </TableCell>
-                    <TableCell className="max-w-xs text-xs">
+                    <TableCell className="max-w-xs text-xs text-slate-600">
                       {p.paymentNote || "—"}
                     </TableCell>
-                    <TableCell className="text-xs">
+                    <TableCell className="text-xs text-slate-600">
                       {new Date(p.createdAt).toLocaleDateString()}
                     </TableCell>
                     <TableCell className="space-x-2 text-right whitespace-nowrap">
                       <Button
                         size="sm"
+                        className="bg-emerald-600 text-white hover:bg-emerald-700"
                         disabled={busyId === p.id}
                         onClick={() =>
                           void handlePurchaseDecision(
@@ -420,6 +491,7 @@ export default function SuperAdminDashboardPage() {
                       <Button
                         size="sm"
                         variant="outline"
+                        className="border-red-200 text-red-700 hover:bg-red-50 hover:text-red-800"
                         disabled={busyId === p.id}
                         onClick={() =>
                           void handlePurchaseDecision(
@@ -441,14 +513,16 @@ export default function SuperAdminDashboardPage() {
         </Card>
       )}
 
-      <Card>
-        <CardHeader className="flex flex-row items-center justify-between">
-          <CardTitle className="text-base">Recent Schools</CardTitle>
-          <Button asChild variant="ghost" size="sm">
+      <Card className="rounded-2xl border-slate-200 bg-white shadow-xs">
+        <CardHeader className="flex flex-row items-center justify-between border-b border-slate-100 pb-4">
+          <CardTitle className="text-base font-bold text-slate-950">
+            Recent Schools
+          </CardTitle>
+          <Button asChild variant="outline" size="sm" className="border-slate-200">
             <Link href="/super-admin/schools">View All</Link>
           </Button>
         </CardHeader>
-        <CardContent className="overflow-x-auto">
+        <CardContent className="overflow-x-auto pt-4">
           <Table>
             <TableHeader>
               <TableRow>
@@ -461,42 +535,59 @@ export default function SuperAdminDashboardPage() {
               </TableRow>
             </TableHeader>
             <TableBody>
-              {data.recentSchools.map((s) => (
-                <TableRow key={s.id}>
-                  <TableCell>
-                    <p className="font-medium">{s.name}</p>
-                    <p className="text-muted-foreground text-xs">
-                      EIIN: {s.eiin}
-                    </p>
-                  </TableCell>
-                  <TableCell>
-                    <Link
-                      href={`/${s.slug}`}
-                      className="text-primary inline-flex items-center gap-1 font-mono text-xs hover:underline"
-                    >
-                      /{s.slug}
-                      <ExternalLink className="size-3" />
-                    </Link>
-                  </TableCell>
-                  <TableCell>
-                    <Badge
-                      variant="secondary"
-                      className={getStatusVariant(s.status)}
-                    >
-                      {s.status}
-                    </Badge>
-                  </TableCell>
-                  <TableCell className="text-xs">
-                    {s.planTier} (৳{s.monthlyPrice.toLocaleString()})
-                  </TableCell>
-                  <TableCell className="text-right font-mono text-xs">
-                    {s.studentCount}/{s.maxStudents}
-                  </TableCell>
-                  <TableCell className="text-right font-mono text-xs">
-                    {s.staffCount}
-                  </TableCell>
-                </TableRow>
-              ))}
+              {data.recentSchools.map((s) => {
+                const pct =
+                  s.maxStudents > 0
+                    ? Math.min(
+                        100,
+                        Math.round((s.studentCount / s.maxStudents) * 100)
+                      )
+                    : 0;
+                return (
+                  <TableRow key={s.id}>
+                    <TableCell>
+                      <p className="font-semibold text-slate-950">{s.name}</p>
+                      <p className="text-xs text-slate-500">EIIN: {s.eiin}</p>
+                    </TableCell>
+                    <TableCell>
+                      <Link
+                        href={`/${s.slug}`}
+                        className="inline-flex items-center gap-1 font-mono text-xs font-medium text-slate-900 hover:text-amber-600 hover:underline"
+                      >
+                        /{s.slug}
+                        <ExternalLink className="size-3" />
+                      </Link>
+                    </TableCell>
+                    <TableCell>
+                      <Badge
+                        variant="secondary"
+                        className={getStatusVariant(s.status)}
+                      >
+                        {s.status}
+                      </Badge>
+                    </TableCell>
+                    <TableCell className="text-xs font-medium text-slate-800">
+                      {s.planTier} (৳{s.monthlyPrice.toLocaleString()})
+                    </TableCell>
+                    <TableCell className="text-right">
+                      <div className="ml-auto w-24 space-y-1">
+                        <p className="font-mono text-xs font-medium text-slate-800">
+                          {s.studentCount}/{s.maxStudents}
+                        </p>
+                        <div className="h-1.5 w-full overflow-hidden rounded-full bg-slate-100">
+                          <div
+                            className="h-full rounded-full bg-amber-500"
+                            style={{ width: `${pct}%` }}
+                          />
+                        </div>
+                      </div>
+                    </TableCell>
+                    <TableCell className="text-right font-mono text-xs font-medium text-slate-800">
+                      {s.staffCount}/{s.maxTeachers}
+                    </TableCell>
+                  </TableRow>
+                );
+              })}
             </TableBody>
           </Table>
         </CardContent>

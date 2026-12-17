@@ -49,7 +49,14 @@ export async function POST(req: NextRequest) {
       },
       include: {
         school: {
-          select: { id: true, slug: true, status: true, trialEndsAt: true },
+          select: {
+            id: true,
+            slug: true,
+            status: true,
+            trialEndsAt: true,
+            approvedAt: true,
+            billingCycle: true,
+          },
         },
       },
     });
@@ -85,7 +92,14 @@ export async function POST(req: NextRequest) {
           user.role === "ADMIN"
             ? await prisma.school.findFirst({
                 where: { slug: schoolSlugParam, ownerUserId: user.id },
-                select: { id: true, slug: true, status: true, trialEndsAt: true },
+                select: {
+            id: true,
+            slug: true,
+            status: true,
+            trialEndsAt: true,
+            approvedAt: true,
+            billingCycle: true,
+          },
               })
             : null;
         if (!ownedMatch) {

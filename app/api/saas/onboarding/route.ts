@@ -3,7 +3,12 @@ import { z } from "zod";
 import { prisma } from "@/lib/db";
 import { createSessionCookie, getSession, type SessionPayload } from "@/lib/auth";
 import { isReservedSlug, sanitizeSlug } from "@/lib/tenant";
-import { getPackageByTier, getPackagePrice } from "@/lib/plans";
+import {
+  calculateCustomPackagePrice,
+  getPackageByTier,
+  getPackagePrice,
+} from "@/lib/plans";
+import { getCustomPricingConfig } from "@/lib/saas-packages";
 import { checkRateLimitDistributed } from "@/lib/utils";
 import { sendTransactionalEmail } from "@/lib/mailer";
 
@@ -16,6 +21,9 @@ const onboardingSchema = z.object({
   principalName: z.string().trim().max(100).optional().nullable(),
   planTier: z.enum(["TRIAL", "BASIC", "PRO", "ENTERPRISE"]),
   billingCycle: z.enum(["MONTHLY", "YEARLY"]).default("MONTHLY"),
+  packageId: z.string().trim().min(1).optional().nullable(),
+  customStudents: z.coerce.number().int().min(50).max(100000).optional().nullable(),
+  customTeachers: z.coerce.number().int().min(5).max(10000).optional().nullable(),
   paymentNote: z.string().trim().max(300).optional().nullable(),
 });
 
@@ -105,8 +113,34 @@ export async function POST(request: NextRequest) {
       );
     }
 
-    const pkg = getPackageByTier(d.planTier);
-    const price = getPackagePrice(d.planTier, d.billingCycle);
+    const dbPkg = d.packageId
+      ? await prisma.saasPackage
+          .findUnique({ where: { id: d.packageId } })
+          .catch(() => null)
+      : null;
+    const pkg = dbPkg ?? getPackageByTier(d.planTier);
+    const isCustom = Boolean(d.customStudents && d.customTeachers);
+    const resolvedMaxStudents = isCustom
+      ? d.customStudents!
+      : pkg.maxStudents;
+    const resolvedMaxTeachers = isCustom
+      ? d.customTeachers!
+      : pkg.maxTeachers;
+    const customPricing = isCustom
+      ? await getCustomPricingConfig()
+      : undefined;
+    const price = isCustom
+      ? calculateCustomPackagePrice(
+          d.customStudents!,
+          d.customTeachers!,
+          d.billingCycle,
+          customPricing,
+        )
+      : dbPkg
+        ? d.billingCycle === "YEARLY"
+          ? dbPkg.yearlyPrice
+          : dbPkg.monthlyPrice
+        : getPackagePrice(d.planTier, d.billingCycle);
     const currentYear = new Date().getUTCFullYear();
 
     const school = await prisma.$transaction(async (tx) => {
@@ -125,8 +159,8 @@ export async function POST(request: NextRequest) {
           billingCycle: d.billingCycle,
           monthlyPrice: price,
           paymentNote: d.paymentNote || null,
-          maxStudents: pkg.maxStudents,
-          maxTeachers: pkg.maxTeachers,
+          maxStudents: resolvedMaxStudents,
+          maxTeachers: resolvedMaxTeachers,
           ownerUserId: buyer.id,
         },
       });

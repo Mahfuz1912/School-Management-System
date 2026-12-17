@@ -2,6 +2,7 @@ export type PlanTierKey = "TRIAL" | "BASIC" | "PRO" | "ENTERPRISE";
 export type BillingCycleKey = "MONTHLY" | "YEARLY";
 
 export interface SaaSPackage {
+  id?: string;
   tier: PlanTierKey;
   name: string;
   tagline: string;
@@ -12,6 +13,8 @@ export interface SaaSPackage {
   badge: string;
   popular?: boolean;
   features: string[];
+  sortOrder?: number;
+  isActive?: boolean;
 }
 
 export const SAAS_PACKAGES: SaaSPackage[] = [
@@ -94,4 +97,35 @@ export function getPackagePrice(
 ): number {
   const pkg = getPackageByTier(tier);
   return cycle === "YEARLY" ? pkg.yearlyPrice : pkg.monthlyPrice;
+}
+
+export interface CustomPricingConfig {
+  perStudentPrice: number;
+  perStaffPrice: number;
+  minMonthlyPrice: number;
+}
+
+export const DEFAULT_CUSTOM_PRICING: CustomPricingConfig = {
+  perStudentPrice: 5,
+  perStaffPrice: 15,
+  minMonthlyPrice: 500,
+};
+
+/**
+ * Calculates BDT price for a custom student + staff capacity package.
+ * Uses configurable per-student and per-staff rates (with 2 months free on yearly).
+ */
+export function calculateCustomPackagePrice(
+  students: number,
+  teachers: number,
+  cycle: BillingCycleKey = "MONTHLY",
+  config: CustomPricingConfig = DEFAULT_CUSTOM_PRICING,
+): number {
+  const safeStudents = Math.max(50, Math.min(100000, Math.round(students)));
+  const safeTeachers = Math.max(5, Math.min(10000, Math.round(teachers)));
+  const monthly = Math.max(
+    config.minMonthlyPrice,
+    safeStudents * config.perStudentPrice + safeTeachers * config.perStaffPrice,
+  );
+  return cycle === "YEARLY" ? monthly * 10 : monthly;
 }

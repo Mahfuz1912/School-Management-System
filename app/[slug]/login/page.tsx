@@ -1,6 +1,7 @@
 import { notFound, redirect } from "next/navigation";
 import { prisma } from "@/lib/db";
 import { isReservedSlug, isSchoolAccessible } from "@/lib/tenant";
+import { SchoolPackageExpired } from "@/components/school-package-expired";
 
 export default async function SchoolLoginRedirectPage({
   params,
@@ -16,10 +17,31 @@ export default async function SchoolLoginRedirectPage({
 
   const school = await prisma.school.findUnique({
     where: { slug: normalizedSlug },
-    select: { slug: true, status: true, trialEndsAt: true },
+    select: {
+      name: true,
+      slug: true,
+      status: true,
+      trialEndsAt: true,
+      approvedAt: true,
+      billingCycle: true,
+    },
   });
 
-  if (!school || !isSchoolAccessible(school).ok) {
+  if (!school) {
+    notFound();
+  }
+
+  const access = isSchoolAccessible(school);
+  if (!access.ok) {
+    if (access.expired) {
+      return (
+        <SchoolPackageExpired
+          schoolName={school.name}
+          slug={school.slug}
+          reason={access.reason}
+        />
+      );
+    }
     notFound();
   }
 

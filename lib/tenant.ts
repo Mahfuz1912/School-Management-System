@@ -50,7 +50,13 @@ export async function requireActiveStaffSession(
     select: {
       id: true,
       school: {
-        select: { id: true, status: true, trialEndsAt: true },
+        select: {
+          id: true,
+          status: true,
+          trialEndsAt: true,
+          approvedAt: true,
+          billingCycle: true,
+        },
       },
     },
   });
@@ -95,7 +101,13 @@ export async function requireActiveStudentSession(
     select: {
       id: true,
       school: {
-        select: { id: true, status: true, trialEndsAt: true },
+        select: {
+          id: true,
+          status: true,
+          trialEndsAt: true,
+          approvedAt: true,
+          billingCycle: true,
+        },
       },
     },
   });

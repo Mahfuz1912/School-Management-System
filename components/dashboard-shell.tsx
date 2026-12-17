@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import type { LucideIcon } from "lucide-react";
@@ -9,6 +9,7 @@ import { Button } from "@/components/ui/button";
 import { Separator } from "@/components/ui/separator";
 import { cn } from "@/lib/utils";
 import { createBrowserClient } from "@/lib/supabase-browser";
+import { SchoolPackageExpired } from "@/components/school-package-expired";
 
 export interface DashboardNavLink {
   href: string;
@@ -21,6 +22,7 @@ interface DashboardShellProps {
   brandIcon: LucideIcon;
   navLinks: DashboardNavLink[];
   matchNestedRoutes?: boolean;
+  signOutRedirect?: string;
   children: React.ReactNode;
 }
 
@@ -29,11 +31,44 @@ export default function DashboardShell({
   brandIcon: BrandIcon,
   navLinks,
   matchNestedRoutes = false,
+  signOutRedirect,
   children,
 }: DashboardShellProps) {
   const pathname = usePathname();
   const router = useRouter();
   const [sidebarOpen, setSidebarOpen] = useState(false);
+  const [blockedAccess, setBlockedAccess] = useState<{
+    schoolName?: string | null;
+    slug?: string | null;
+    reason?: string | null;
+  } | null>(null);
+
+  const isExemptRoute =
+    pathname.startsWith("/super-admin") ||
+    pathname.startsWith("/parent") ||
+    pathname.includes("/parent/");
+
+  useEffect(() => {
+    if (isExemptRoute) return;
+    let cancelled = false;
+    fetch("/api/tenant/access")
+      .then((r) => (r.ok ? r.json() : null))
+      .then((d) => {
+        if (!cancelled && d && d.ok === false) {
+          setBlockedAccess({
+            schoolName: d.schoolName ?? null,
+            slug: d.slug ?? null,
+            reason: d.reason ?? null,
+          });
+        }
+      })
+      .catch(() => {
+        // Ignore network errors on client check; API guards enforce server-side
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [isExemptRoute]);
 
   const ROLE_PREFIXES = new Set([
     "admin",
@@ -59,7 +94,7 @@ export default function DashboardShell({
       // Ignore if Supabase env or browser storage is unavailable
     }
     await fetch("/api/auth/signout", { method: "POST" });
-    router.push(slugPrefix ? `${slugPrefix}/login` : "/login");
+    router.push(signOutRedirect ?? (slugPrefix ? `${slugPrefix}/login` : "/login"));
     router.refresh();
   };
 
@@ -109,6 +144,16 @@ export default function DashboardShell({
       </div>
     </div>
   );
+
+  if (blockedAccess && !isExemptRoute) {
+    return (
+      <SchoolPackageExpired
+        schoolName={blockedAccess.schoolName}
+        slug={blockedAccess.slug}
+        reason={blockedAccess.reason}
+      />
+    );
+  }
 
   return (
     <div className="flex h-screen overflow-hidden">

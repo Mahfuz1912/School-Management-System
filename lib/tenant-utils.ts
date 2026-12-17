@@ -34,15 +34,31 @@ export function isReservedSlug(slug: string): boolean {
 }
 
 /**
- * Checks whether a tenant school is active (not suspended and trial not expired).
+ * Computes package expiration timestamp from a start date.
+ */
+export function computePackageExpiry(
+  planTier: string,
+  billingCycle: string | null | undefined,
+  fromDate: Date = new Date(),
+): Date {
+  const days =
+    planTier === "TRIAL" ? 14 : billingCycle === "YEARLY" ? 365 : 30;
+  return new Date(fromDate.getTime() + days * 24 * 60 * 60 * 1000);
+}
+
+/**
+ * Checks whether a tenant school is active (not suspended and package/trial not expired).
  */
 export function isSchoolAccessible(school: {
   status: SchoolStatus;
   trialEndsAt: Date | null;
-}): { ok: true } | { ok: false; reason: string } {
+  approvedAt?: Date | null;
+  billingCycle?: string | null;
+}): { ok: true } | { ok: false; expired?: boolean; reason: string } {
   if (school.status === "PENDING") {
     return {
       ok: false,
+      expired: false,
       reason:
         "Your school application is awaiting Super Admin approval. You will be able to access your dashboard once approved.",
     };
@@ -50,6 +66,7 @@ export function isSchoolAccessible(school: {
   if (school.status === "REJECTED") {
     return {
       ok: false,
+      expired: false,
       reason:
         "This school application was not approved. Please contact platform support.",
     };
@@ -57,21 +74,31 @@ export function isSchoolAccessible(school: {
   if (school.status === "SUSPENDED") {
     return {
       ok: false,
+      expired: false,
       reason:
         "This school account is currently suspended. Contact platform support.",
     };
   }
-  if (
-    school.status === "TRIAL" &&
-    school.trialEndsAt &&
-    school.trialEndsAt.getTime() < Date.now()
-  ) {
+
+  const expiresAt =
+    school.trialEndsAt ??
+    (school.approvedAt
+      ? computePackageExpiry(
+          school.status === "TRIAL" ? "TRIAL" : "BASIC",
+          school.billingCycle,
+          school.approvedAt,
+        )
+      : null);
+
+  if (expiresAt && expiresAt.getTime() < Date.now()) {
     return {
       ok: false,
+      expired: true,
       reason:
-        "This school's free trial has expired. Please upgrade or contact support.",
+        "Your school package has expired. Website access is blocked until you renew your package and receive Super Admin approval.",
     };
   }
+
   return { ok: true };
 }
 

@@ -50,7 +50,14 @@ export async function POST(req: NextRequest) {
       where: { googleEmail: { equals: email, mode: "insensitive" } },
       include: {
         school: {
-          select: { id: true, slug: true, status: true, trialEndsAt: true },
+          select: {
+            id: true,
+            slug: true,
+            status: true,
+            trialEndsAt: true,
+            approvedAt: true,
+            billingCycle: true,
+          },
         },
       },
     });

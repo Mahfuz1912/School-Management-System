@@ -59,7 +59,14 @@ export async function POST(req: NextRequest) {
         },
         include: {
           school: {
-            select: { id: true, slug: true, status: true, trialEndsAt: true },
+            select: {
+              id: true,
+              slug: true,
+              status: true,
+              trialEndsAt: true,
+              approvedAt: true,
+              billingCycle: true,
+            },
           },
         },
       });
@@ -68,7 +75,14 @@ export async function POST(req: NextRequest) {
         where: { studentIdNumber, deletedAt: null },
         include: {
           school: {
-            select: { id: true, slug: true, status: true, trialEndsAt: true },
+            select: {
+              id: true,
+              slug: true,
+              status: true,
+              trialEndsAt: true,
+              approvedAt: true,
+              billingCycle: true,
+            },
           },
         },
         take: 2,

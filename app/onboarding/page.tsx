@@ -12,16 +12,17 @@ import {
   Loader2,
   ArrowLeft,
   Check,
-  Clock,
   Lock,
   LogOut,
-  ExternalLink,
 } from "lucide-react";
 import { createBrowserClient } from "@/lib/supabase-browser";
 import {
+  DEFAULT_CUSTOM_PRICING,
   SAAS_PACKAGES,
   type BillingCycleKey,
+  type CustomPricingConfig,
   type PlanTierKey,
+  calculateCustomPackagePrice,
   getPackageByTier,
   getPackagePrice,
 } from "@/lib/plans";
@@ -84,12 +85,41 @@ function OnboardingContent() {
       : "PRO";
   const initialBilling: BillingCycleKey =
     paramBilling === "YEARLY" ? "YEARLY" : "MONTHLY";
+  const paramPkgId = searchParams.get("pkgId");
+  const isCustomPkg = searchParams.get("custom") === "1";
+  const customStudentsParam = Number(searchParams.get("students") || 0);
+  const customTeachersParam = Number(searchParams.get("teachers") || 0);
+  const hasValidCustom =
+    isCustomPkg && customStudentsParam >= 50 && customTeachersParam >= 5;
+  const paramNext = searchParams.get("next");
+  const safeNext =
+    paramNext &&
+    paramNext.startsWith("/") &&
+    !paramNext.startsWith("//") &&
+    !paramNext.startsWith("/onboarding")
+      ? paramNext
+      : null;
 
   const [buyer, setBuyer] = useState<BuyerState | null>(null);
   const [loadingBuyer, setLoadingBuyer] = useState(true);
+  const [customPricing, setCustomPricing] = useState<CustomPricingConfig>(
+    DEFAULT_CUSTOM_PRICING,
+  );
 
-  // Step 1: Buyer Login / Register state
-  const [authTab, setAuthTab] = useState<"register" | "login">("register");
+  useEffect(() => {
+    if (!hasValidCustom) return;
+    fetch("/api/saas/custom-pricing")
+      .then((r) => (r.ok ? r.json() : null))
+      .then((d) => {
+        if (d && typeof d.perStudentPrice === "number") {
+          setCustomPricing(d);
+        }
+      })
+      .catch(() => {});
+  }, [hasValidCustom]);
+
+  // Step 1: Buyer Login / Register state (default to Login first)
+  const [authTab, setAuthTab] = useState<"login" | "register">("login");
   const [buyerName, setBuyerName] = useState("");
   const [buyerEmail, setBuyerEmail] = useState("");
   const [buyerPassword, setBuyerPassword] = useState("");
@@ -170,10 +200,31 @@ function OnboardingContent() {
             const gData = await gRes.json();
 
             if (gRes.ok) {
+              const storedNext =
+                typeof window !== "undefined"
+                  ? window.sessionStorage.getItem("buyer_auth_next")
+                  : null;
+              const targetNext =
+                safeNext ||
+                (storedNext &&
+                storedNext.startsWith("/") &&
+                !storedNext.startsWith("//") &&
+                !storedNext.startsWith("/onboarding")
+                  ? storedNext
+                  : null);
+              if (typeof window !== "undefined") {
+                window.sessionStorage.removeItem("buyer_auth_next");
+              }
+
               if (!cancelled) {
                 setAuthError(null);
                 setBuyer(gData as BuyerState);
                 setLoadingBuyer(false);
+                if (targetNext) {
+                  toast.success("Signed in successfully!");
+                  router.replace(targetNext);
+                  router.refresh();
+                }
               }
               return;
             }
@@ -206,7 +257,14 @@ function OnboardingContent() {
     return () => {
       cancelled = true;
     };
-  }, [searchParams]);
+  }, [router, safeNext, searchParams]);
+
+  // If buyer already has a school, skip the intermediate status card and redirect
+  useEffect(() => {
+    if (!loadingBuyer && buyer?.authenticated && buyer.school) {
+      router.replace(safeNext || "/account");
+    }
+  }, [buyer, loadingBuyer, router, safeNext]);
 
   // Debounced live slug check
   useEffect(() => {
@@ -258,6 +316,16 @@ function OnboardingContent() {
         throw new Error(data.error || "Authentication failed");
       }
       setBuyer(data);
+      if (safeNext) {
+        toast.success(
+          authTab === "register"
+            ? "Account created!"
+            : "Signed in successfully!",
+        );
+        router.push(safeNext);
+        router.refresh();
+        return;
+      }
       toast.success(
         authTab === "register"
           ? "Account created! Now select your school package."
@@ -272,12 +340,23 @@ function OnboardingContent() {
 
   const handleGoogleLogin = async () => {
     setAuthError(null);
+    if (typeof window !== "undefined") {
+      if (safeNext) {
+        window.sessionStorage.setItem("buyer_auth_next", safeNext);
+      } else {
+        window.sessionStorage.removeItem("buyer_auth_next");
+      }
+    }
+    const redirectParams = new URLSearchParams({ plan: selectedPlan });
+    if (safeNext) {
+      redirectParams.set("next", safeNext);
+    }
     const supabase = createBrowserClient();
     await supabase.auth.signOut();
     const { error } = await supabase.auth.signInWithOAuth({
       provider: "google",
       options: {
-        redirectTo: `${window.location.origin}/onboarding?plan=${selectedPlan}`,
+        redirectTo: `${window.location.origin}/onboarding?${redirectParams.toString()}`,
         queryParams: {
           access_type: "offline",
           prompt: "select_account",
@@ -313,6 +392,9 @@ function OnboardingContent() {
           principalName: principalName || null,
           planTier: selectedPlan,
           billingCycle,
+          packageId: paramPkgId || null,
+          customStudents: hasValidCustom ? customStudentsParam : null,
+          customTeachers: hasValidCustom ? customTeachersParam : null,
           paymentNote: paymentNote || null,
         }),
       });
@@ -332,7 +414,14 @@ function OnboardingContent() {
   };
 
   const selectedPkg = getPackageByTier(selectedPlan);
-  const activePrice = getPackagePrice(selectedPlan, billingCycle);
+  const activePrice = hasValidCustom
+    ? calculateCustomPackagePrice(
+        customStudentsParam,
+        customTeachersParam,
+        billingCycle,
+        customPricing,
+      )
+    : getPackagePrice(selectedPlan, billingCycle);
 
   return (
     <div className="bg-muted/30 min-h-screen px-4 py-10">
@@ -375,10 +464,27 @@ function OnboardingContent() {
           </p>
         </div>
 
-        {loadingBuyer ? (
-          <div className="text-muted-foreground flex items-center justify-center py-16 text-sm">
-            Checking session...
-          </div>
+        {loadingBuyer || (buyer?.authenticated && buyer.school) ? (
+          <Card className="mx-auto max-w-md overflow-hidden rounded-2xl border-slate-200 bg-white shadow-sm">
+            <CardHeader className="items-center space-y-3 pb-4">
+              <div className="size-10 animate-pulse rounded-full bg-slate-200" />
+              <div className="h-5 w-44 animate-pulse rounded-md bg-slate-200" />
+              <div className="h-3.5 w-64 animate-pulse rounded-md bg-slate-100" />
+            </CardHeader>
+            <CardContent className="space-y-4">
+              <div className="h-11 w-full animate-pulse rounded-lg bg-slate-100" />
+              <div className="h-9 w-full animate-pulse rounded-lg bg-slate-100" />
+              <div className="space-y-2 pt-1">
+                <div className="h-3.5 w-28 animate-pulse rounded bg-slate-200" />
+                <div className="h-10 w-full animate-pulse rounded-md bg-slate-100" />
+              </div>
+              <div className="space-y-2">
+                <div className="h-3.5 w-24 animate-pulse rounded bg-slate-200" />
+                <div className="h-10 w-full animate-pulse rounded-md bg-slate-100" />
+              </div>
+              <div className="h-10 w-full animate-pulse rounded-md bg-slate-200" />
+            </CardContent>
+          </Card>
         ) : !buyer?.authenticated ? (
           /* ── STEP 1: MANDATORY LOGIN ── */
           <Card className="mx-auto max-w-md">
@@ -425,6 +531,17 @@ function OnboardingContent() {
               <div className="bg-muted grid grid-cols-2 gap-1 rounded-lg p-1">
                 <button
                   type="button"
+                  onClick={() => setAuthTab("login")}
+                  className={`rounded-md py-1.5 text-xs font-medium ${
+                    authTab === "login"
+                      ? "bg-background shadow-xs"
+                      : "text-muted-foreground"
+                  }`}
+                >
+                  Login
+                </button>
+                <button
+                  type="button"
                   onClick={() => setAuthTab("register")}
                   className={`rounded-md py-1.5 text-xs font-medium ${
                     authTab === "register"
@@ -433,17 +550,6 @@ function OnboardingContent() {
                   }`}
                 >
                   Create Account
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setAuthTab("login")}
-                  className={`rounded-md py-1.5 text-xs font-medium ${
-                    authTab === "login"
-                      ? "bg-background shadow-xs"
-                      : "text-muted-foreground"
-                  }`}
-                >
-                  Existing Account
                 </button>
               </div>
 
@@ -490,128 +596,36 @@ function OnboardingContent() {
                 >
                   {authLoading
                     ? "Please wait..."
-                    : authTab === "register"
-                      ? "Create Account & Choose Package"
-                      : "Sign In & Choose Package"}
+                    : authTab === "login"
+                      ? "Login & Continue"
+                      : "Create Account & Continue"}
                 </Button>
+                <p className="text-muted-foreground pt-1 text-center text-xs">
+                  {authTab === "login" ? (
+                    <>
+                      Don&apos;t have an account?{" "}
+                      <button
+                        type="button"
+                        onClick={() => setAuthTab("register")}
+                        className="text-primary font-semibold hover:underline"
+                      >
+                        Create Account
+                      </button>
+                    </>
+                  ) : (
+                    <>
+                      Already have an account?{" "}
+                      <button
+                        type="button"
+                        onClick={() => setAuthTab("login")}
+                        className="text-primary font-semibold hover:underline"
+                      >
+                        Login
+                      </button>
+                    </>
+                  )}
+                </p>
               </form>
-            </CardContent>
-          </Card>
-        ) : buyer.school ? (
-          /* ── STEP 3: APPLICATION SUBMITTED / STATUS VIEW ── */
-          <Card className="mx-auto max-w-xl">
-            <CardHeader className="text-center">
-              <div className="mx-auto mb-2 flex size-12 items-center justify-center rounded-full bg-amber-100 text-amber-700 dark:bg-amber-900 dark:text-amber-200">
-                {buyer.school.status === "ACTIVE" ||
-                buyer.school.status === "TRIAL" ? (
-                  <CheckCircle2 className="size-6 text-emerald-600" />
-                ) : (
-                  <Clock className="size-6" />
-                )}
-              </div>
-              <CardTitle className="text-xl">{buyer.school.name}</CardTitle>
-              <div className="pt-1">
-                <Badge
-                  variant={
-                    buyer.school.status === "ACTIVE" ||
-                    buyer.school.status === "TRIAL"
-                      ? "default"
-                      : buyer.school.status === "REJECTED" ||
-                          buyer.school.status === "SUSPENDED"
-                        ? "destructive"
-                        : "secondary"
-                  }
-                >
-                  Status: {buyer.school.status}
-                </Badge>
-              </div>
-            </CardHeader>
-            <CardContent className="space-y-4 text-sm">
-              <div className="bg-muted/50 space-y-2 rounded-lg border p-4">
-                <p>
-                  <span className="text-muted-foreground">Portal URL: </span>
-                  <span className="font-mono font-medium">
-                    /{buyer.school.slug}
-                  </span>
-                </p>
-                <p>
-                  <span className="text-muted-foreground">EIIN: </span>
-                  {buyer.school.eiin}
-                </p>
-                <p>
-                  <span className="text-muted-foreground">
-                    Selected Package:{" "}
-                  </span>
-                  <strong>
-                    {
-                      getPackageByTier(
-                        buyer.school.requestedPlan || buyer.school.planTier,
-                      ).name
-                    }
-                  </strong>{" "}
-                  ({buyer.school.billingCycle} · ৳
-                  {buyer.school.monthlyPrice.toLocaleString()})
-                </p>
-              </div>
-
-              {buyer.school.status === "PENDING" && (
-                <div className="space-y-3 text-center">
-                  <p className="text-muted-foreground">
-                    Your school package request has been submitted and is waiting
-                    for <strong>Super Admin approval</strong>. Once approved,
-                    you can launch your school dashboard.
-                  </p>
-                  <Button
-                    variant="outline"
-                    onClick={() => void loadBuyerStatus()}
-                  >
-                    Refresh Approval Status
-                  </Button>
-                </div>
-              )}
-
-              {(buyer.school.status === "ACTIVE" ||
-                buyer.school.status === "TRIAL") && (
-                <div className="flex flex-wrap justify-center gap-3">
-                  <Button onClick={() => router.push("/account")}>
-                    Open Buyer Dashboard
-                  </Button>
-                  <Button
-                    variant="outline"
-                    onClick={() =>
-                      router.push(`/${buyer.school!.slug}/admin/dashboard`)
-                    }
-                  >
-                    Open School Admin
-                  </Button>
-                  <Button asChild variant="outline">
-                    <Link href={`/${buyer.school.slug}`}>
-                      Visit Public Portal
-                      <ExternalLink className="ml-1.5 size-4" />
-                    </Link>
-                  </Button>
-                </div>
-              )}
-
-              {buyer.school.status === "PENDING" && (
-                <div className="pt-2 text-center">
-                  <Button
-                    variant="link"
-                    size="sm"
-                    onClick={() => router.push("/account")}
-                  >
-                    View Billing &amp; Purchase History in Buyer Dashboard
-                  </Button>
-                </div>
-              )}
-
-              {(buyer.school.status === "REJECTED" ||
-                buyer.school.status === "SUSPENDED") && (
-                <p className="text-destructive text-center">
-                  This school application is currently {buyer.school.status}.
-                  Please contact platform support.
-                </p>
-              )}
             </CardContent>
           </Card>
         ) : (
