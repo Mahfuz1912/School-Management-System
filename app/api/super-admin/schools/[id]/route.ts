@@ -4,6 +4,7 @@ import { prisma } from "@/lib/db";
 import { getSession } from "@/lib/auth";
 import { getPackageByTier, getPackagePrice } from "@/lib/plans";
 import { sendTransactionalEmail } from "@/lib/mailer";
+import { revalidatePath } from "next/cache";
 
 const updateSchoolSchema = z.object({
   action: z.enum(["APPROVE", "REJECT"]).optional(),
@@ -107,6 +108,7 @@ export async function PATCH(
           },
         });
       });
+      revalidatePath("/" + existing.slug);
       return NextResponse.json(updated);
     }
 
@@ -161,6 +163,7 @@ export async function PATCH(
         });
       }
 
+      revalidatePath("/" + existing.slug);
       return NextResponse.json(updated);
     }
 
@@ -175,6 +178,7 @@ export async function PATCH(
           data: { status: "REJECTED" },
         });
       });
+      revalidatePath("/" + existing.slug);
       return NextResponse.json(updated);
     }
 
@@ -212,6 +216,7 @@ export async function PATCH(
           : {}),
       },
     });
+      revalidatePath("/" + existing.slug);
 
     return NextResponse.json(updated);
   } catch (error) {

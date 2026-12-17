@@ -24,7 +24,7 @@ import HomeCarousel from "@/components/home-carousel";
 import { prisma } from "@/lib/db";
 import { isReservedSlug, isSchoolAccessible } from "@/lib/tenant";
 
-export const dynamic = "force-dynamic";
+export const revalidate = 60;
 
 const features = [
   {
